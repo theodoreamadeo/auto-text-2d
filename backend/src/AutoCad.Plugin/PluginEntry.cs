@@ -15,12 +15,12 @@ public class PluginEntry : IExtensionApplication
     public void Initialize()
     {
         var doc = Application.DocumentManager.MdiActiveDocument;
-        doc?.Editor.WriteMessage("\nAutoCAD Copilot plugin loaded. Try the COPILOT_HELLO command.\n");
+        doc?.Editor.WriteMessage("\nAuto Text 2D Plugin Loaded Successfully.\n");
 
         var autoCadContext = Autodesk.AutoCAD.Runtime.SynchronizationContext.Current;
         if (autoCadContext is null)
         {
-            doc?.Editor.WriteMessage("\nAutoCAD Copilot could not start its pipe listener: no AutoCAD UI synchronization context was available.\n");
+            doc?.Editor.WriteMessage("\nAuto Text 2D could not start its pipe listener: no AutoCAD UI synchronization context was available.\n");
             return;
         }
 

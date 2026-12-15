@@ -10,7 +10,13 @@ if (string.IsNullOrWhiteSpace(apiKey))
     return;
 }
 
-var model = Environment.GetEnvironmentVariable("ANTHROPIC_MODEL") ?? "claude-opus-5-5";
+var model = Environment.GetEnvironmentVariable("ANTHROPIC_MODEL");
+if (string.IsNullOrWhiteSpace(model))
+{
+    Console.Error.WriteLine("ANTHROPIC_MODEL is not set (checked .env and environment). Exiting.");
+    return;
+}
+
 Console.WriteLine($"Using model: {model}");
 
 var client = new AnthropicClient();

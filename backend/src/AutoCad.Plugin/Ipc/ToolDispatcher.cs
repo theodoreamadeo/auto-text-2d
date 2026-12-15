@@ -1,32 +1,67 @@
 using System.Text.Json;
-using AutoCad.Plugin.Tools;
 using Autodesk.AutoCAD.Geometry;
 using Shared.Ipc;
-using Shared.Tools;
 
 namespace AutoCad.Plugin.Ipc;
 
-public static class ToolDispatcher
+/// <summary>
+/// Routes a tool call to its handler. Each handler deserializes and validates the arguments here
+/// (no AutoCAD work), then calls the matching *Tools class to do the actual drawing.
+/// Handlers are split by category into ToolDispatcher.*.cs partial files.
+/// </summary>
+public static partial class ToolDispatcher
 {
     public static object Dispatch(string tool, JsonElement args) => tool switch
     {
         "create_line" => DispatchCreateLine(args),
+        "create_circle" => DispatchCreateCircle(args),
+        "create_polyline" => DispatchCreatePolyline(args),
+        "create_arc" => DispatchCreateArc(args),
+        "create_ellipse" => DispatchCreateEllipse(args),
+        "create_rectangle" => DispatchCreateRectangle(args),
+        "create_polygon" => DispatchCreatePolygon(args),
         _ => throw new InvalidOperationException($"Unknown tool '{tool}'."),
     };
 
-    private static CreateLineResult DispatchCreateLine(JsonElement args)
-    {
-        var parsed = args.Deserialize<CreateLineArgs>(JsonDefaults.Options)
-            ?? throw new InvalidOperationException("create_line: missing or invalid arguments.");
+    private static T ParseArgs<T>(JsonElement args, string tool) where T : class =>
+        args.Deserialize<T>(JsonDefaults.Options)
+        ?? throw new InvalidOperationException($"{tool}: missing or invalid arguments.");
 
-        if (parsed.Start.Length < 2 || parsed.End.Length < 2)
+    /// <summary>Reads [x, y] or [x, y, z]; a missing Z is 0.</summary>
+    private static Point3d RequirePoint3d(double[]? value, string tool, string name)
+    {
+        if (value is null || value.Length < 2)
         {
-            throw new InvalidOperationException("create_line: 'start' and 'end' each need at least [x, y].");
+            throw new InvalidOperationException($"{tool}: '{name}' needs at least [x, y].");
         }
 
-        var start = new Point3d(parsed.Start[0], parsed.Start[1], parsed.Start.Length > 2 ? parsed.Start[2] : 0.0);
-        var end = new Point3d(parsed.End[0], parsed.End[1], parsed.End.Length > 2 ? parsed.End[2] : 0.0);
+        return new Point3d(value[0], value[1], value.Length > 2 ? value[2] : 0.0);
+    }
 
-        return LineTools.CreateLine(start, end);
+    /// <summary>Reads [x, y]; any Z is ignored (the shape tools draw in the XY plane at elevation 0).</summary>
+    private static (double X, double Y) RequirePoint2d(double[]? value, string tool, string name)
+    {
+        if (value is null || value.Length < 2)
+        {
+            throw new InvalidOperationException($"{tool}: '{name}' needs at least [x, y].");
+        }
+
+        return (value[0], value[1]);
+    }
+
+    /// <summary>
+    /// Runs shape math, turning its <see cref="ArgumentException"/> validation failures into
+    /// tool errors that name the tool.
+    /// </summary>
+    private static T Shape<T>(string tool, Func<T> compute)
+    {
+        try
+        {
+            return compute();
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException($"{tool}: {ex.Message}");
+        }
     }
 }
