@@ -30,4 +30,36 @@
     <ProjectReference Include="..\Shared\Shared.csproj" />
   </ItemGroup>
 
+  <!-- ===== Auto-load on AutoCAD startup =====================================================================
+       After every build the plugin is copied into an ApplicationPlugins bundle, which AutoCAD scans at startup,
+       so nobody ever types NETLOAD (do not NETLOAD the bin folder as well: that loads the plugin twice).
+       AutoCAD must be CLOSED while building: it locks the bundle's DLLs, so the copy fails and the build fails.
+
+       -p:DeployBundle=false   build without touching the bundle (compile checks, CI)
+       -p:BundleRoot=<dir>     deploy somewhere else (default: %APPDATA%\Autodesk\ApplicationPlugins) -->
+  <PropertyGroup>
+    <BundleRoot Condition="'$(BundleRoot)' == '' And '$(APPDATA)' != ''">$(APPDATA)\Autodesk\ApplicationPlugins</BundleRoot>
+    <BundleDir>$(BundleRoot)\AutoCadCopilot.bundle</BundleDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <BundleManifest Include="Bundle\PackageContents.xml" />
+  </ItemGroup>
+
+  <Target Name="DeployBundle" AfterTargets="Build" Condition="'$(DeployBundle)' != 'false' And '$(BundleRoot)' != ''">
+    <ItemGroup>
+      <BundleFile Include="$(TargetDir)AutoCad.Plugin.dll;$(TargetDir)AutoCad.Plugin.pdb;$(TargetDir)AutoCad.Plugin.deps.json;$(TargetDir)Shared.dll;$(TargetDir)Shared.pdb" />
+    </ItemGroup>
+    <!-- A failed copy FAILS the build (no ContinueOnError): AutoCAD holds the bundle's DLLs while it runs, and a build that
+         quietly left a stale bundle behind would make you test old code. Unchanged files are skipped, so a rebuild with
+         nothing new does not trip over the lock. -->
+    <Copy SourceFiles="@(BundleManifest)" DestinationFolder="$(BundleDir)" Retries="0" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="_BundleCopied" />
+    </Copy>
+    <Copy SourceFiles="@(BundleFile)" DestinationFolder="$(BundleDir)\Contents" Retries="0" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="_BundleCopied" />
+    </Copy>
+    <Message Importance="high" Text="AutoCAD bundle is up to date (@(_BundleCopied->Count()) file(s)) at $(BundleDir). AutoCAD loads it at its next start." />
+  </Target>
+
 </Project>

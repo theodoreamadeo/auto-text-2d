@@ -73,6 +73,17 @@ public static class EntityWriter
         }
     }
 
+    /// <summary>
+    /// For tools that already run inside their own transaction (the modify tools): appends an entity that is not yet
+    /// database-resident to Model Space and registers it with the transaction, which then owns it.
+    /// <paramref name="modelSpace"/> must be open for write.
+    /// </summary>
+    public static void AddToModelSpace(Transaction tr, BlockTableRecord modelSpace, Entity entity)
+    {
+        modelSpace.AppendEntity(entity);
+        tr.AddNewlyCreatedDBObject(entity, true);
+    }
+
     private static string? NormalizeLayerName(string? layer)
     {
         if (string.IsNullOrWhiteSpace(layer))

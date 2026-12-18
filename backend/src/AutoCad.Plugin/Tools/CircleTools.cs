@@ -1,5 +1,6 @@
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using Shared.Geometry;
 using Shared.Tools;
 
 namespace AutoCad.Plugin.Tools;
@@ -12,8 +13,8 @@ public static class CircleTools
 
         return new CreateCircleResult(
             added.Handle,
-            [center.X, center.Y, center.Z],
-            radius,
+            Num.Round([center.X, center.Y, center.Z]),
+            Num.Round(radius),
             added.Layer);
     }
 }

@@ -100,7 +100,7 @@ public static partial class ToolDispatcher
                 var start = RequirePoint2d(parsed.Start, tool, "start");
                 var through = RequirePoint2d(parsed.Through, tool, "through");
                 var end = RequirePoint2d(parsed.End, tool, "end");
-                spec = Shape(tool, () => ShapeMath.ThreePointArc(start.X, start.Y, through.X, through.Y, end.X, end.Y));
+                spec = Guard(tool, () => ShapeMath.ThreePointArc(start.X, start.Y, through.X, through.Y, end.X, end.Y));
                 break;
             }
 
@@ -113,7 +113,7 @@ public static partial class ToolDispatcher
                         $"{tool}: mode 'center_angles' requires 'center', 'radius', 'startAngleDeg' and 'endAngleDeg'.");
                 }
 
-                spec = Shape(tool, () => ShapeMath.ArcFromCenterAngles(center.X, center.Y, radius, startDeg, endDeg));
+                spec = Guard(tool, () => ShapeMath.ArcFromCenterAngles(center.X, center.Y, radius, startDeg, endDeg));
                 break;
             }
 
@@ -131,7 +131,7 @@ public static partial class ToolDispatcher
         var parsed = ParseArgs<CreateEllipseArgs>(args, tool);
 
         var center = RequirePoint2d(parsed.Center, tool, "center");
-        var spec = Shape(tool, () => ShapeMath.Ellipse(
+        var spec = Guard(tool, () => ShapeMath.Ellipse(
             parsed.Width, parsed.Height, parsed.RotationDeg, parsed.StartAngleDeg, parsed.EndAngleDeg));
 
         return EllipseTools.CreateEllipse(center.X, center.Y, spec, parsed.Layer, parsed.Color);
@@ -143,7 +143,7 @@ public static partial class ToolDispatcher
         var parsed = ParseArgs<CreateRectangleArgs>(args, tool);
 
         var corner = RequirePoint2d(parsed.Corner, tool, "corner");
-        var vertices = Shape(tool, () => ShapeMath.Rectangle(
+        var vertices = Guard(tool, () => ShapeMath.Rectangle(
             corner.X, corner.Y, parsed.Width, parsed.Height, parsed.RotationDeg, parsed.CornerRadius));
 
         return PolylineTools.CreatePolyline(vertices, closed: true, parsed.Layer, parsed.Color);
@@ -163,7 +163,7 @@ public static partial class ToolDispatcher
                 $"{tool}: 'mode' must be 'inscribed' or 'circumscribed' (got '{parsed.Mode}').");
         }
 
-        var vertices = Shape(tool, () => ShapeMath.Polygon(
+        var vertices = Guard(tool, () => ShapeMath.Polygon(
             center.X, center.Y, parsed.Sides, parsed.Radius, circumscribed: mode == "circumscribed", parsed.RotationDeg));
 
         return PolylineTools.CreatePolyline(vertices, closed: true, parsed.Layer, parsed.Color);

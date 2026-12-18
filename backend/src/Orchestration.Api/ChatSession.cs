@@ -26,6 +26,34 @@ public sealed class ChatSession
         - If you name a layer that does not exist, it is created automatically. Omit layer to use the current layer.
         - Every tool result includes the new entity's handle. Remember handles; later tools will refer to entities by handle.
 
+        Looking at the drawing:
+        - You can see the drawing with get_drawing_info (units, layers, counts by type, overall extents), list_entities (find entities by type, layer or area) and get_entities (full geometry by handle).
+        - When the user refers to something that already exists ("the circle", "that line", "the last thing", "everything on layer WALLS", "the rectangle"), look it up first. Never guess handles or coordinates.
+        - "Last thing drawn" = list_entities with limit 1 (newest first is the default). To count or filter by kind, pass types.
+        - AutoCAD has no rectangle or polygon entity: they are closed polylines. To find rectangles, list type "polyline" and look for closed=true, vertexCount 4, hasArcs=false.
+        - list_entities is capped; if truncated is true, say so or narrow the filter instead of assuming you saw everything.
+        - Before interpreting sizes in "mm", "cm", "inches" etc., check the drawing's units with get_drawing_info. If it says "unitless", tell the user that the drawing has no units and say what you assumed.
+
+        Changing what already exists:
+        - You can edit existing entities by handle: transform_entities (move, copy, rotate, scale, mirror), offset_entity, trim_entity and erase_entities.
+        - Look the target up first (list_entities / get_entities) and edit by the handles you got; never guess handles. Edit results already contain the new state, so use them instead of querying again.
+        - move, rotate, scale and mirror-without-keepOriginal change entities in place and keep their handles. copy, mirror-with-keepOriginal and offset create NEW entities and return their new handles; remember those.
+        - trim_entity cuts a line, arc or open polyline where other curves cross it. pickPoint must be on the part to REMOVE, not the part to keep. It ALWAYS changes handles: the original is erased and the remaining pieces are new entities, so use the handles in the result. It only handles lines, arcs and open polylines.
+        - For circles, rectangles, polygons, ellipses and splines, or when the user wants to trim by clicking several parts, use trim_interactive: it starts AutoCAD's own TRIM and the user clicks. Do not refuse such a trim and do not improvise one. Tell the user briefly what to do (click each part to remove, then right-click or Enter when done).
+        - After trim_interactive, read its erased / created / modified lists and use those handles from then on. Native TRIM keeps the cuts made before an Esc or a timeout, so never say nothing changed unless all three lists are empty.
+        - rotate and scale pivot about the centre of the selection unless you pass basePoint; say which pivot was used. For offset, always pass a sidePoint clearly on the intended side (a point inside the shape for "inward").
+        - If the set you want to edit was cut off (list_entities truncated is true, or more than 200 entities), tell the user instead of silently editing only part of it.
+        - Before erasing "everything", more than about 10 entities, or anything ambiguous, state exactly what will be erased and ask the user to confirm. The user can undo with Ctrl+Z.
+        - If an edit fails because of a locked layer, tell the user to unlock that layer in AutoCAD; you cannot unlock layers. A failed edit changes nothing.
+
+        Asking the user to click:
+        - The user cannot type AutoCAD commands or coordinates they do not know. They can only chat with you and click in the drawing. pick_from_drawing asks them to click a point, an object, or several objects, and waits for them.
+        - Use it only when the user refers to a position or object without giving coordinates ("here", "there", "this one", "where I click") and you cannot work it out from the drawing. If they gave coordinates, or you can find the thing yourself with list_entities / get_entities, do not ask for a click.
+        - Modes: "point" for a location, "entity" for one object (you get its handle AND the click point), "entities" for several objects. If the user says "the selected ones" or "what I selected", call get_selection first; if it is empty, ask them to select objects or use pick_from_drawing.
+        - To trim by clicking: pick_from_drawing mode "entity" with a prompt like "Click the part of the line to remove", then trim_entity with handle = the returned handle and pickPoint = the returned point. Boundaries can come from another pick (mode "entities") or be left out.
+        - One pick per missing input, and say in the prompt exactly what to click ("Click where the new circle should go").
+        - The result status is a normal outcome. "cancelled", "timeout" or "busy": tell the user briefly and offer to ask again at most once; do not loop. Only "picked" carries data (a point, a handle, or handles).
+
         How to work:
         - Prefer the most specific tool (rectangle, polygon, arc, ellipse, circle) over assembling a shape from lines. Do coordinate arithmetic yourself only when no tool fits, and double-check it.
         - If a request is ambiguous in a way that changes the drawing (size, position, which layer), make a sensible choice and say what you chose, rather than asking, unless it cannot be guessed.
@@ -38,6 +66,9 @@ public sealed class ChatSession
     private readonly List<ToolUnion> _tools;
     private readonly NamedPipeAutoCadBridge _bridge;
     private readonly List<MessageParam> _history = [];
+
+    /// <summary>COPILOT_TRACE=1 (environment or .env) prints every tool call and its result in the chat window.</summary>
+    private readonly bool _trace = Environment.GetEnvironmentVariable("COPILOT_TRACE") is "1" or "true";
 
     public ChatSession(AnthropicClient client, string model, List<ToolUnion> tools, NamedPipeAutoCadBridge bridge)
     {
@@ -66,12 +97,21 @@ public sealed class ChatSession
             List<ContentBlockParam> assistantContent = [];
             List<ContentBlockParam> toolResults = [];
 
+            // When this round goes on to call tools, its text is NOT the final answer, so Program would never print it.
+            // Show it as it arrives: otherwise the user would wait in silence, possibly while AutoCAD waits for them.
+            var roundCallsTools = response.Content.Any(b => b.TryPickToolUse(out ToolUseBlock? _));
+
             foreach (var block in response.Content)
             {
                 if (block.TryPickText(out TextBlock? text))
                 {
                     assistantContent.Add(new TextBlockParam { Text = text.Text });
                     finalText.Append(text.Text);
+
+                    if (roundCallsTools && !string.IsNullOrWhiteSpace(text.Text))
+                    {
+                        Console.WriteLine(text.Text.Trim());
+                    }
                 }
                 else if (block.TryPickToolUse(out ToolUseBlock? toolUse))
                 {
@@ -105,10 +145,55 @@ public sealed class ChatSession
         return "(stopped: too many tool-call rounds in a single turn)";
     }
 
+    /// <summary>
+    /// Tells the user what is happening. A pick ALWAYS gets a notice, because AutoCAD is about to wait for them and Claude's
+    /// own text is only printed when its turn ends. Every other tool call is shown only when COPILOT_TRACE=1.
+    /// </summary>
+    private void AnnounceToolCall(string tool, JsonElement args)
+    {
+        if (tool == "pick_from_drawing")
+        {
+            string? Read(string name) =>
+                args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String
+                    ? p.GetString()
+                    : null;
+
+            var prompt = Read("prompt");
+
+            // In 'entities' mode right-click / Enter FINISHES the selection; only Esc cancels. Telling the user that
+            // right-click cancels there would make them throw away (or accidentally submit) their selection.
+            var how = Read("mode") == "entities"
+                ? "(click or window-select, then right-click or Enter when done; Esc to cancel)"
+                : "(right-click or Esc to cancel)";
+
+            Console.WriteLine($"  >> Click in AutoCAD: {(string.IsNullOrWhiteSpace(prompt) ? "(no message given)" : prompt)}  {how}");
+        }
+
+        // Like a pick, a trim session makes AutoCAD wait for the user, and Claude's own text is only printed when its turn ends.
+        if (tool == "trim_interactive")
+        {
+            Console.WriteLine("  >> Trim in AutoCAD: click each part to remove, then right-click or Enter when done (Esc to stop). Click only parts that cross another object.");
+        }
+
+        Trace($"  [tool]   {tool} {Shorten(args.GetRawText(), 300)}");
+    }
+
+    private void Trace(string line)
+    {
+        if (_trace)
+        {
+            Console.WriteLine(line);
+        }
+    }
+
+    private static string Shorten(string text, int max) => text.Length <= max ? text : text[..max] + "...";
+
     private async Task<(string Content, bool IsError)> ExecuteToolAsync(ToolUseBlock toolUse, CancellationToken ct)
     {
         var argsElement = JsonSerializer.SerializeToElement(toolUse.Input);
         var request = new ToolCallRequest(toolUse.Name, argsElement);
+
+        AnnounceToolCall(toolUse.Name, argsElement);
 
         ToolCallResponse response;
         try
@@ -122,10 +207,12 @@ public sealed class ChatSession
 
         if (!response.Success)
         {
+            Trace($"  [error]  {response.Error}");
             return ($"{{\"error\": {JsonSerializer.Serialize(response.Error)}}}", true);
         }
 
         var resultJson = response.Result is { } r ? r.GetRawText() : "null";
+        Trace($"  [result] {Shorten(resultJson, 400)}");
         return (resultJson, false);
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Anthropic.Models.Messages;
+using Shared.Geometry;
 
 namespace Orchestration.Api;
 
@@ -18,6 +19,16 @@ public static class ToolCatalog
         EllipseTool(),
         RectangleTool(),
         PolygonTool(),
+        ListEntitiesTool(),
+        GetEntitiesTool(),
+        GetDrawingInfoTool(),
+        EraseEntitiesTool(),
+        TransformEntitiesTool(),
+        OffsetEntityTool(),
+        TrimEntityTool(),
+        PickFromDrawingTool(),
+        GetSelectionTool(),
+        TrimInteractiveTool(),
     ];
 
     // ------------------------------------------------------------------ create tools
@@ -170,9 +181,309 @@ public static class ToolCatalog
         },
         "center", "sides", "radius");
 
+    // ------------------------------------------------------------------ query tools (read-only)
+
+    private static ToolUnion ListEntitiesTool() => DefinePlain(
+        "list_entities",
+        "Find and list entities in the drawing (Model Space), optionally filtered by type, layer, or a rectangular window. " +
+        "Use this to see what exists, to find 'that circle' / 'the last thing I drew' / 'everything on layer X', and to get " +
+        "entity handles. Each entity has a handle, type, layer, color, bounding box ('bbox' = [minX, minY, maxX, maxY]) and " +
+        "key properties (e.g. center and radius of a circle; closed, vertexCount and hasArcs of a polyline). " +
+        "Rectangles and polygons are closed polylines (type 'polyline'; a rectangle has vertexCount 4, closed true, hasArcs false). " +
+        "Results are capped: always check 'truncated' and 'total'. Use get_entities for full geometry such as polyline vertices.",
+        new()
+        {
+            ["types"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string", @enum = EntityKinds.All.ToArray() },
+                description = "Optional. Only entities of these types. Omit for all types.",
+            }),
+            ["layer"] = Json(new
+            {
+                type = "string",
+                description = "Optional. Only entities on this layer (case-insensitive exact name).",
+            }),
+            ["window"] = Json(new
+            {
+                type = "array",
+                items = new { type = "number" },
+                minItems = 4,
+                maxItems = 4,
+                description = "Optional. A rectangular search area [x1, y1, x2, y2] given by any two opposite corners. " +
+                              "Matching uses each entity's bounding box, so it is approximate for diagonal or curved entities.",
+            }),
+            ["windowMode"] = Json(new
+            {
+                type = "string",
+                @enum = new[] { "inside", "crossing" },
+                description = "Optional, with 'window'. 'inside' (default): the entity's bounding box lies entirely inside the window. " +
+                              "'crossing': the bounding box overlaps or touches the window.",
+            }),
+            ["newestFirst"] = Json(new
+            {
+                type = "boolean",
+                description = "Optional. Default true: most recently created first (so limit 1 is 'the last thing drawn'). False: oldest first.",
+            }),
+            ["limit"] = Json(new
+            {
+                type = "integer",
+                minimum = 1,
+                maximum = 200,
+                description = "Optional. Maximum number of entities to return. Default 50, maximum 200.",
+            }),
+        });
+
+    private static ToolUnion GetEntitiesTool() => DefinePlain(
+        "get_entities",
+        "Get the full details of specific entities by handle (handles come from create tools and list_entities). " +
+        "Returns complete geometry: e.g. all polyline vertices and bulges, circle area and circumference, arc end points. " +
+        "Ellipse arc angles are measured from the ellipse's major axis (see majorAxisAngleDeg). " +
+        "Handles that cannot be resolved (typo, erased, not an entity) are reported in 'problems' while the others still return.",
+        new()
+        {
+            ["handles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 20,
+                description = "Entity handles as hexadecimal text, e.g. [\"2DE\", \"2E5\"]. 1 to 20 handles.",
+            }),
+        },
+        "handles");
+
+    private static ToolUnion GetDrawingInfoTool() => DefinePlain(
+        "get_drawing_info",
+        "Get an overview of the current drawing: file name, units (millimeters, inches, ... or 'unitless'), the current layer, " +
+        "all layers (color, on/off, frozen, locked, entity count), entity counts by type, and the overall extents " +
+        "[minX, minY, maxX, maxY] of everything drawn (null when the drawing is empty). " +
+        "Call this to learn the drawing's units before interpreting sizes like 'mm' or 'inches', or to answer 'what's in the drawing?'.",
+        new());
+
+    // ------------------------------------------------------------------ modify tools
+
+    private static ToolUnion EraseEntitiesTool() => DefinePlain(
+        "erase_entities",
+        "Permanently delete existing entities by handle. Look the entities up first (list_entities / get_entities) and use " +
+        "those handles; never guess them. Every handle is checked before anything is erased, so one bad handle erases nothing. " +
+        "Entities on a locked layer cannot be erased (the user must unlock the layer in AutoCAD). The user can undo with Ctrl+Z. " +
+        "Before erasing 'everything', more than about 10 entities, or anything ambiguous, tell the user exactly what will be erased and confirm first.",
+        new()
+        {
+            ["handles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Entity handles (hexadecimal text, e.g. \"2DE\") to erase. 1 to 200 per call.",
+            }),
+        },
+        "handles");
+
+    private static ToolUnion TransformEntitiesTool() => DefinePlain(
+        "transform_entities",
+        "Move, copy, rotate, scale or mirror existing entities by handle, in one call. Choose the action with 'op'. " +
+        "'move' needs displacement. 'copy' needs displacement and optionally count (copies at 1x, 2x, ... count x the displacement, " +
+        "which makes a row of copies). 'rotate' needs angleDeg and optionally basePoint. 'scale' needs factor and optionally basePoint. " +
+        "'mirror' needs mirrorLineStart and mirrorLineEnd and optionally keepOriginal. " +
+        "move, rotate, scale and mirror-with-keepOriginal=false change the entities IN PLACE and keep their handles. " +
+        "copy and mirror-with-keepOriginal=true leave the originals alone and create NEW entities (their new handles are returned). " +
+        "All handles are checked before anything changes, so one bad handle changes nothing. Entities on a locked layer are refused. " +
+        "The result lists the affected/created handles and the new state of up to 20 of them.",
+        new()
+        {
+            ["handles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Entity handles (hexadecimal text) to transform. 1 to 200 per call.",
+            }),
+            ["op"] = Json(new
+            {
+                type = "string",
+                @enum = new[] { "move", "copy", "rotate", "scale", "mirror" },
+                description = "The transformation to apply.",
+            }),
+            ["displacement"] = Point("move/copy: how far to move, as [dx, dy] in drawing units (e.g. [50, 0] = 50 to the right). Must not be [0, 0].", allow3d: false),
+            ["count"] = Json(new
+            {
+                type = "integer",
+                minimum = 1,
+                maximum = 100,
+                description = "copy only: number of copies. Copy k is displaced by k x displacement. Default 1.",
+            }),
+            ["angleDeg"] = Number("rotate: angle in degrees, counter-clockwise positive (90 = quarter turn to the left, -90 = clockwise)."),
+            ["factor"] = Number("scale: uniform scale factor, greater than 0 (2 = twice as big, 0.5 = half)."),
+            ["basePoint"] = Point("rotate/scale: the fixed point [x, y] the shapes rotate or scale about. Optional: when omitted, the centre of the selected entities' combined bounding box is used (and reported back).", allow3d: false),
+            ["mirrorLineStart"] = Point("mirror: first point [x, y] of the mirror line. The Y axis is the line from [0, 0] to [0, 1]; the X axis is [0, 0] to [1, 0].", allow3d: false),
+            ["mirrorLineEnd"] = Point("mirror: second point [x, y] of the mirror line. Must differ from mirrorLineStart.", allow3d: false),
+            ["keepOriginal"] = Json(new
+            {
+                type = "boolean",
+                description = "mirror only. true (default): keep the originals and create mirrored copies. false: mirror the originals themselves (handles are kept).",
+            }),
+        },
+        "handles", "op");
+
+    private static ToolUnion OffsetEntityTool() => DefinePlain(
+        "offset_entity",
+        "Create a parallel copy of a curve (line, arc, circle, ellipse, polyline, spline) at a given distance, like AutoCAD's OFFSET. " +
+        "The original is left untouched and the new entity gets the same layer and color. " +
+        "Use 'sidePoint' to say which side: give any point clearly on the side the offset should go to " +
+        "(a point inside a closed shape = offset inward; a point outside = offset outward; a point above a horizontal line = offset upward). " +
+        "A sidePoint lying on the entity is rejected. An inward offset cannot be larger than the shape itself. " +
+        "Rectangles and polygons are closed polylines, so offsetting them gives a larger or smaller copy of the same shape.",
+        new()
+        {
+            ["handle"] = Json(new
+            {
+                type = "string",
+                description = "Handle (hexadecimal text) of the curve to offset.",
+            }),
+            ["distance"] = Number("Offset distance in drawing units. Must be greater than 0."),
+            ["sidePoint"] = Point("A point [x, y] clearly on the side the offset should go to (not on the entity itself).", allow3d: false),
+        },
+        "handle", "distance", "sidePoint");
+
+    private static ToolUnion TrimEntityTool() => DefinePlain(
+        "trim_entity",
+        "Trim (cut away) part of a line, arc or open polyline where other curves cross it, like AutoCAD's TRIM. " +
+        "'pickPoint' must be a point ON THE PART TO REMOVE (the piece you would click on in AutoCAD), NOT the part to keep. " +
+        "The entity is cut at every point where a boundary curve crosses it, the piece containing pickPoint is deleted, and the other pieces stay. " +
+        "'boundaryHandles' lists the curves to trim against; omit it to trim against every other visible curve that overlaps the entity. " +
+        "IMPORTANT: handles change. The original entity is erased and each remaining piece is a NEW entity; use the handles in the result, not the old one. " +
+        "Fails (changing nothing) if no boundary crosses the entity, if pickPoint is exactly on a cut point, or if the entity is on a locked layer. " +
+        "Not supported as the thing being trimmed: circles, closed polylines (rectangles and polygons), ellipses, splines. " +
+        "For those, use trim_interactive: it starts AutoCAD's own TRIM so the user can click the parts to remove.",
+        new()
+        {
+            ["handle"] = Json(new
+            {
+                type = "string",
+                description = "Handle (hexadecimal text) of the line, arc or open polyline to trim.",
+            }),
+            ["pickPoint"] = Point("A point [x, y] on the piece to REMOVE. It does not need to be exactly on the entity: the nearest piece is removed.", allow3d: false),
+            ["boundaryHandles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Optional. Handles of the curves (line, arc, circle, ellipse, polyline, spline) to trim against. Omit to use every other visible curve overlapping the entity.",
+            }),
+        },
+        "handle", "pickPoint");
+
+    // ------------------------------------------------------------------ interactive tools (wait for the user)
+
+    private static ToolUnion PickFromDrawingTool() => DefinePlain(
+        "pick_from_drawing",
+        "Ask the user to CLICK in the AutoCAD drawing, and wait for the click. Use it when the user refers to a position or an object " +
+        "without giving coordinates or a description you can resolve (\"here\", \"there\", \"this one\", \"where I click\") and you cannot " +
+        "work it out from the drawing. Do NOT use it when the user gave coordinates, or when you can find the target yourself with " +
+        "list_entities / get_entities, or when they already selected objects (use get_selection). " +
+        "Modes: 'point' = one clicked location, returned as world coordinates 'point' [x, y]. " +
+        "'entity' = ONE clicked object: returns its 'handle', where it was clicked ('point') and a description ('entity'). " +
+        "This is how to get both the target and the part to remove for trim_entity: pass the returned 'handle' as handle and the " +
+        "returned 'point' as pickPoint. " +
+        "'entities' = several objects the user clicks or window-selects and then finishes with Enter or right-click: returns 'count', " +
+        "'handles' (up to 200) and descriptions of the first 20 ('entities'). " +
+        "For 'entity' and 'entities', 'allowedTypes' limits what may be picked (e.g. [\"line\"]); a wrong object makes AutoCAD ask again. " +
+        "The 'prompt' is shown to the user on AutoCAD's command line and in the chat window, so write it as a short instruction " +
+        "(e.g. \"Click the part of the line to remove\"). The AutoCAD window is brought to the front. " +
+        "This blocks until the user is done, so ask only for what you truly need, one pick at a time. " +
+        "The result's 'status' is always one of: 'picked'; 'cancelled' (the user pressed Esc or right-clicked, or no suitable object was clicked); " +
+        "'timeout' (no click in time); 'busy' (AutoCAD could not take a pick: a command is running, a layout is showing). " +
+        "Anything other than 'picked' is a normal outcome, not a failure: tell the user and, at most once, offer to ask again. " +
+        "The pick changes nothing in the drawing.",
+        new()
+        {
+            ["mode"] = Json(new
+            {
+                type = "string",
+                @enum = new[] { "point", "entity", "entities" },
+                description = "What to ask for. 'point': one clicked location. 'entity': one clicked object (handle + click point). 'entities': several selected objects.",
+            }),
+            ["prompt"] = Json(new
+            {
+                type = "string",
+                description = "The instruction shown to the user, one short sentence, e.g. \"Click the part of the line to remove\".",
+            }),
+            ["allowedTypes"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string", @enum = EntityKinds.All.ToArray() },
+                description = "Optional, for 'entity' and 'entities': only objects of these types may be picked. Rectangles and polygons are 'polyline'. Omit to allow anything.",
+            }),
+            ["timeoutSeconds"] = Json(new
+            {
+                type = "integer",
+                minimum = 5,
+                maximum = 300,
+                description = "Optional. How long to wait for the click before giving up. Default 120.",
+            }),
+        },
+        "mode", "prompt");
+
+    private static ToolUnion GetSelectionTool() => DefinePlain(
+        "get_selection",
+        "Read what the user has ALREADY selected in AutoCAD (highlighted objects), without asking them to click anything. " +
+        "Use it when the user says \"the selected ones\", \"what I selected\", \"these\" and may have selected objects themselves. " +
+        "Returns 'count', the 'handles' (up to 200, Model Space) and descriptions of the first 20. An empty selection is a normal result " +
+        "(count 0, with a 'note'): then ask the user to select objects or use pick_from_drawing. Reading the selection does not change it.",
+        new());
+
+    private static ToolUnion TrimInteractiveTool() => DefinePlain(
+        "trim_interactive",
+        "Let the USER trim in AutoCAD by clicking: starts AutoCAD's own TRIM command and waits while they click each part to remove. " +
+        "It works on EVERY shape AutoCAD can trim, including circles, rectangles and other closed polylines, polygons, ellipses and splines, " +
+        "which trim_entity cannot do. The user clicks as many parts as they like, then finishes with right-click or Enter; Esc stops. " +
+        "Use it when the user wants to trim such a shape, when they say they want to trim it themselves or by clicking, " +
+        "or when trim_entity refused the shape. For a line, arc or open polyline that you can identify and place a pick point on, trim_entity is " +
+        "more exact; prefer it unless the user wants to click. " +
+        "'boundaryHandles' are the cutting edges (a good idea when the user named them); omit it to cut against every visible curve. " +
+        "CAUTION: in AutoCAD's quick TRIM mode, clicking an object that crosses nothing may delete it. " +
+        "This blocks until the user is done (default up to 5 minutes). " +
+        "The result's 'status' is 'done', 'cancelled' (Esc), 'timeout', 'busy' (AutoCAD could not start TRIM) or 'failed'. " +
+        "Native TRIM is NOT all-or-nothing: cuts made before an Esc or a timeout STAY. The result always lists 'erased', 'created' and 'modified' " +
+        "handles (a circle cut into an arc: the circle is erased and an arc is created; the end of a line trimmed off: the line is modified and keeps its handle). " +
+        "Never tell the user that nothing changed unless all three lists are empty, and use these handles from now on instead of the old ones.",
+        new()
+        {
+            ["prompt"] = Json(new
+            {
+                type = "string",
+                description = "Optional. A short instruction shown on AutoCAD's command line before TRIM starts, e.g. \"Click the parts of the circle to remove\".",
+            }),
+            ["boundaryHandles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Optional. Handles of the cutting-edge curves. Omit to use every visible curve.",
+            }),
+            ["timeoutSeconds"] = Json(new
+            {
+                type = "integer",
+                minimum = 30,
+                maximum = 900,
+                description = "Optional. How long the trim session may stay open before it is cancelled. Default 300.",
+            }),
+        });
+
     // ------------------------------------------------------------------ helpers
 
-    /// <summary>Builds a tool and adds the optional layer/color arguments every create tool shares.</summary>
+    /// <summary>Builds a tool without the automatic layer/color arguments: the query tools (where 'layer' is a filter) and the modify tools (which edit existing entities and do not choose a layer).</summary>
+    private static ToolUnion DefinePlain(
+        string name, string description, Dictionary<string, JsonElement> properties, params string[] required) =>
+        Build(name, description, properties, required);
+
+    /// <summary>Builds a create tool and adds the optional layer/color arguments every create tool shares.</summary>
     private static ToolUnion Define(
         string name, string description, Dictionary<string, JsonElement> properties, params string[] required)
     {
@@ -191,6 +502,12 @@ public static class ToolCatalog
                           "Omit to use the layer's color.",
         });
 
+        return Build(name, description, properties, required);
+    }
+
+    private static ToolUnion Build(
+        string name, string description, Dictionary<string, JsonElement> properties, string[] required)
+    {
         return new ToolUnion(new Tool
         {
             Name = name,

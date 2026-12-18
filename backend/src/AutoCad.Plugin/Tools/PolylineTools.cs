@@ -18,7 +18,7 @@ public static class PolylineTools
 
         return new CreatePolylineResult(
             added.Handle,
-            vertices.Select(v => new double[] { v.X, v.Y, 0 }).ToArray(),
+            vertices.Select(v => Num.Round(new double[] { v.X, v.Y, 0 })).ToArray(),
             closed,
             added.Layer);
     }

@@ -62,6 +62,9 @@ public sealed class PipeServer
             {
                 // Swallow anything else from the accept/connection plumbing itself so one bad
                 // connection never takes the whole listener down; just try accepting again.
+                // Back off first: with auto-load, a second AutoCAD session finds the pipe name taken and would
+                // otherwise fail and retry in a tight loop, burning a CPU core.
+                token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(500));
             }
         }
     }

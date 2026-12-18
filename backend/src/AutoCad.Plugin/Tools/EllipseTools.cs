@@ -23,10 +23,10 @@ public static class EllipseTools
 
         return new CreateEllipseResult(
             added.Handle,
-            [centerX, centerY],
-            spec.MajorRadius,
-            spec.MinorRadius,
-            ShapeMath.RadToDeg(spec.MajorAxisAngleRad),
+            Num.Round([centerX, centerY]),
+            Num.Round(spec.MajorRadius),
+            Num.Round(spec.MinorRadius),
+            Num.Round(ShapeMath.RadToDeg(spec.MajorAxisAngleRad)),
             added.Layer);
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AutoCad.Plugin.Tools;
 using Autodesk.AutoCAD.Geometry;
 using Shared.Ipc;
 
@@ -20,6 +21,16 @@ public static partial class ToolDispatcher
         "create_ellipse" => DispatchCreateEllipse(args),
         "create_rectangle" => DispatchCreateRectangle(args),
         "create_polygon" => DispatchCreatePolygon(args),
+        "list_entities" => DispatchListEntities(args),
+        "get_entities" => DispatchGetEntities(args),
+        "get_drawing_info" => QueryTools.GetDrawingInfo(),
+        "get_selection" => QueryTools.GetSelection(),
+        "erase_entities" => DispatchEraseEntities(args),
+        "transform_entities" => DispatchTransformEntities(args),
+        "offset_entity" => DispatchOffsetEntity(args),
+        "trim_entity" => DispatchTrimEntity(args),
+        "pick_from_drawing" or "trim_interactive" => throw new InvalidOperationException(
+            $"{tool} waits for the user, so it must go through the executor's interactive path, not Dispatch."),
         _ => throw new InvalidOperationException($"Unknown tool '{tool}'."),
     };
 
@@ -50,10 +61,10 @@ public static partial class ToolDispatcher
     }
 
     /// <summary>
-    /// Runs shape math, turning its <see cref="ArgumentException"/> validation failures into
-    /// tool errors that name the tool.
+    /// Runs validation-heavy code (shape math, handle parsing), turning its <see cref="ArgumentException"/>
+    /// failures into tool errors that name the tool.
     /// </summary>
-    private static T Shape<T>(string tool, Func<T> compute)
+    private static T Guard<T>(string tool, Func<T> compute)
     {
         try
         {

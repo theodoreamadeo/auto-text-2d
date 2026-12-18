@@ -18,18 +18,18 @@ public static class ArcTools
 
         return new CreateArcResult(
             added.Handle,
-            [spec.CenterX, spec.CenterY],
-            spec.Radius,
-            ShapeMath.RadToDeg(spec.StartAngleRad),
-            ShapeMath.RadToDeg(spec.EndAngleRad),
+            Num.Round([spec.CenterX, spec.CenterY]),
+            Num.Round(spec.Radius),
+            Num.Round(ShapeMath.RadToDeg(spec.StartAngleRad)),
+            Num.Round(ShapeMath.RadToDeg(spec.EndAngleRad)),
             PointOnCircle(spec, spec.StartAngleRad),
             PointOnCircle(spec, spec.EndAngleRad),
             added.Layer);
     }
 
-    private static double[] PointOnCircle(ArcSpec spec, double angleRad) =>
+    private static double[] PointOnCircle(ArcSpec spec, double angleRad) => Num.Round(
     [
         spec.CenterX + spec.Radius * Math.Cos(angleRad),
         spec.CenterY + spec.Radius * Math.Sin(angleRad),
-    ];
+    ]);
 }

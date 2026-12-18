@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AutoCAD loads every *.bundle folder under %APPDATA%\Autodesk\ApplicationPlugins at startup and reads this manifest.
+  The AutoCad.Plugin.csproj build copies this file and the plugin DLLs into
+  %APPDATA%\Autodesk\ApplicationPlugins\AutoCadCopilot.bundle\ (see the DeployBundle target), so users never type NETLOAD.
+-->
+<ApplicationPackage
+    SchemaVersion="1.0"
+    ProductType="Application"
+    AutodeskProduct="AutoCAD"
+    Name="AutoCAD Copilot"
+    Description="Lets a Claude chat drive AutoCAD: draw, query and edit the drawing."
+    AppVersion="1.0.0"
+    Author="FYP"
+    ProductCode="{DCFD0443-30AE-429D-847A-2D8298485345}"
+    UpgradeCode="{81551802-5F66-4C0B-908E-CF67B686A986}"
+    HelpFile="">
+  <CompanyDetails Name="FYP" />
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R26.0" />
+    <ComponentEntry
+        AppName="AutoCadCopilot"
+        Version="1.0.0"
+        ModuleName="./Contents/AutoCad.Plugin.dll"
+        AppDescription="AutoCAD Copilot plugin"
+        LoadOnAutoCADStartup="True"
+        LoadOnCommandInvocation="False" />
+  </Components>
+</ApplicationPackage>
