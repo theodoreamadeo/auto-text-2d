@@ -114,7 +114,26 @@ public static partial class ToolDispatcher
         return ModifyTools.Offset(parsed.Handle.Trim(), parsed.Distance, side.X, side.Y);
     }
 
+    /// <summary>How long a scripted native trim may take to start and finish; the command itself is over in well under a second.</summary>
+    public const int ScriptedTrimTimeoutSeconds = 30;
+
     private static TrimEntityResult DispatchTrimEntity(JsonElement args)
+    {
+        var (handle, pick, boundaries) = ParseTrimEntity(args);
+        return ModifyTools.Trim(handle, pick.X, pick.Y, boundaries);
+    }
+
+    /// <summary>
+    /// The same request as trim_entity, as a plan for AutoCAD's own TRIM. Used when our own engine says it cannot trim the shape.
+    /// Touches no AutoCAD types, so it is safe on any thread.
+    /// </summary>
+    public static TrimEntityPlan PrepareScriptedTrim(JsonElement args)
+    {
+        var (handle, pick, boundaries) = ParseTrimEntity(args);
+        return new TrimEntityPlan(handle, pick.X, pick.Y, boundaries, TimeSpan.FromSeconds(ScriptedTrimTimeoutSeconds));
+    }
+
+    private static (string Handle, (double X, double Y) Pick, List<string>? Boundaries) ParseTrimEntity(JsonElement args)
     {
         const string tool = "trim_entity";
         var parsed = ParseArgs<TrimEntityArgs>(args, tool);
@@ -140,7 +159,7 @@ public static partial class ToolDispatcher
             boundaries = RequireHandles(parsed.BoundaryHandles, tool, "boundaryHandles");
         }
 
-        return ModifyTools.Trim(parsed.Handle.Trim(), pick.X, pick.Y, boundaries);
+        return (parsed.Handle.Trim(), pick, boundaries);
     }
 
     // ------------------------------------------------------------------ shared validation

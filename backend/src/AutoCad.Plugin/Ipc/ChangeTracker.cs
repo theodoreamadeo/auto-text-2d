@@ -8,12 +8,12 @@ namespace AutoCad.Plugin.Ipc;
 public sealed record TrackedChanges(ChangeSet Set, IReadOnlyDictionary<long, ObjectId> Ids);
 
 /// <summary>
-/// Watches the drawing while a command such as TRIM runs and works out what it did, from the database's own events:
+/// Watches the drawing while a command such as TRIM (or any command the plugin drives) runs and works out what it did, from the database's own events:
 /// appended, opened for modify, erased. A before/after list of handles would miss edits that keep their handle (trimming the
 /// end off a line shortens the SAME entity), so each entity's geometry fingerprint is taken just before its first change.
 /// The classification itself is a pure function of final states (see <see cref="ChangeClassifier"/>).
 /// </summary>
-public sealed class TrimChangeTracker : IDisposable
+public sealed class ChangeTracker : IDisposable
 {
     private sealed class Touch
     {
@@ -27,7 +27,7 @@ public sealed class TrimChangeTracker : IDisposable
     private readonly object _lock = new();
     private bool _subscribed;
 
-    public TrimChangeTracker(Database db)
+    public ChangeTracker(Database db)
     {
         _db = db;
         _modelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);

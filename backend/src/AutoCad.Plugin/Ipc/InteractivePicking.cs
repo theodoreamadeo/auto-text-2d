@@ -1,24 +1,27 @@
+using Shared.Ipc;
 using Shared.Tools;
 
 namespace AutoCad.Plugin.Ipc;
 
 /// <summary>
-/// A request that makes AutoCAD wait for a person (a click, or a whole trimming session). Each kind knows the shape of its own
-/// result, so the executor can answer "busy" or "timeout" in the form that tool's callers expect.
+/// A request that has to run in AutoCAD's command context: it makes AutoCAD wait for a person (a click, or a whole trimming
+/// session) or drives a command itself. Each kind knows the shape of its own answers, so the executor can reply "busy" or
+/// "timeout" the way that tool's callers expect: a result record for tools that talk to the user, an error for tools that
+/// change the drawing all-or-nothing.
 /// </summary>
 public interface IInteractivePlan
 {
-    /// <summary>How long to wait for the person before abandoning the prompt or session.</summary>
+    /// <summary>How long to wait for the person (or for the command to finish) before abandoning it.</summary>
     TimeSpan Timeout { get; }
 
-    /// <summary>A result carrying only a status (e.g. "busy") and a message, in this tool's result shape.</summary>
-    object Refused(string status, string message);
+    /// <summary>The reply when AutoCAD could not start (e.g. status "busy"), in this tool's shape.</summary>
+    ToolCallResponse Refused(string status, string message);
 
     /// <summary>
-    /// The result to give when the wait ran out. <paramref name="lateResult"/> is whatever the host reported after being
-    /// asked to cancel, if it answered in time; a trim session uses it to still list the cuts that were made.
+    /// The reply when the wait ran out. <paramref name="lateResult"/> is whatever the host reported after being asked to cancel,
+    /// if it answered in time; a trim session uses it to still list the cuts that were made.
     /// </summary>
-    object TimedOut(object? lateResult, TimeSpan waited);
+    ToolCallResponse TimedOut(object? lateResult, TimeSpan waited);
 }
 
 /// <summary>A validated pick request (the dispatcher has already checked every field).</summary>
@@ -28,11 +31,12 @@ public interface IInteractivePlan
 /// <param name="AllowedTypes">entity/entities modes: the <c>EntityKinds</c> names that may be picked; null = anything.</param>
 public sealed record PickPlan(string Mode, string Prompt, TimeSpan Timeout, IReadOnlySet<string>? AllowedTypes = null) : IInteractivePlan
 {
-    public object Refused(string status, string message) => new PickFromDrawingResult(status, message);
+    public ToolCallResponse Refused(string status, string message) =>
+        ToolCallResponse.Ok(new PickFromDrawingResult(status, message));
 
-    public object TimedOut(object? lateResult, TimeSpan waited) => new PickFromDrawingResult(
+    public ToolCallResponse TimedOut(object? lateResult, TimeSpan waited) => ToolCallResponse.Ok(new PickFromDrawingResult(
         "timeout",
-        $"No click was received within {waited.TotalSeconds:0} seconds, so the pick was cancelled. Ask the user whether to try again.");
+        $"No click was received within {waited.TotalSeconds:0} seconds, so the pick was cancelled. Ask the user whether to try again."));
 }
 
 /// <summary>A validated trim_interactive request: start AutoCAD's own TRIM and let the user click.</summary>
@@ -41,19 +45,41 @@ public sealed record PickPlan(string Mode, string Prompt, TimeSpan Timeout, IRea
 /// <param name="Timeout">How long the session may stay open.</param>
 public sealed record TrimPlan(string Prompt, IReadOnlyList<string>? BoundaryHandles, TimeSpan Timeout) : IInteractivePlan
 {
-    public object Refused(string status, string message) => TrimInteractiveResult.Empty(status, message);
+    public ToolCallResponse Refused(string status, string message) =>
+        ToolCallResponse.Ok(TrimInteractiveResult.Empty(status, message));
 
-    public object TimedOut(object? lateResult, TimeSpan waited)
+    public ToolCallResponse TimedOut(object? lateResult, TimeSpan waited)
     {
         var message =
             $"The trim session was still open after {waited.TotalSeconds:0} seconds, so it was cancelled. " +
             "Cuts made before that stay: read the erased, created and modified lists.";
 
         // Keep what the host reported when it was cancelled (the real change lists); only the status and message change.
-        return lateResult is TrimInteractiveResult late
+        return ToolCallResponse.Ok(lateResult is TrimInteractiveResult late
             ? late with { Status = "timeout", Message = message }
-            : TrimInteractiveResult.Empty("timeout", message + " (AutoCAD did not report which cuts were made; check the drawing.)");
+            : TrimInteractiveResult.Empty("timeout", message + " (AutoCAD did not report which cuts were made; check the drawing.)"));
     }
+}
+
+/// <summary>
+/// A trim_entity request for a shape our own engine cannot trim: AutoCAD's TRIM is run on the user's behalf, with no clicks.
+/// It changes the drawing all-or-nothing, so "busy" and "timeout" are ordinary tool ERRORS (nothing changed), like every other edit tool.
+/// </summary>
+/// <param name="Handle">The entity to trim.</param>
+/// <param name="PickX">World X of a point on the part to remove.</param>
+/// <param name="PickY">World Y of a point on the part to remove.</param>
+/// <param name="BoundaryHandles">The cutting edges; null = every other visible curve overlapping the entity.</param>
+/// <param name="Timeout">How long to wait for AutoCAD to start and finish.</param>
+public sealed record TrimEntityPlan(
+    string Handle, double PickX, double PickY, IReadOnlyList<string>? BoundaryHandles, TimeSpan Timeout) : IInteractivePlan
+{
+    public ToolCallResponse Refused(string status, string message) => ToolCallResponse.Fail(
+        $"trim_entity: AutoCAD cannot run TRIM right now ({message}) Nothing was changed. Try again once AutoCAD is idle, " +
+        "or ask the user to finish or cancel what they are doing.");
+
+    public ToolCallResponse TimedOut(object? lateResult, TimeSpan waited) => ToolCallResponse.Fail(
+        $"trim_entity: AutoCAD did not finish the trim within {waited.TotalSeconds:0} seconds, so it was cancelled. " +
+        "Check the drawing with get_entities before retrying, so the trim is not applied twice.");
 }
 
 /// <summary>

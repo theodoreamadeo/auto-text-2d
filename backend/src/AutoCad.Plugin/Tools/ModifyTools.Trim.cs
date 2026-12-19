@@ -197,7 +197,7 @@ public static partial class ModifyTools
         var createdHandles = kept.Select(HandleOf).ToArray();
 
         tr.Commit();
-        return new TrimEntityResult(targetHandle, createdHandles, removedStart, removedEnd, described, kept.Count > MaxDescribed);
+        return new TrimEntityResult("internal", [targetHandle], createdHandles, [], removedStart, removedEnd, described, kept.Count > MaxDescribed);
     }
 
     /// <summary>Only lines, arcs and OPEN lightweight polylines can be trimmed for now; anything else gets a clear refusal.</summary>
@@ -211,21 +211,21 @@ public static partial class ModifyTools
             case Polyline polyline when !polyline.Closed:
                 return polyline;
 
+            // Our own engine cannot split these. Nothing has changed, so hand the trim to AutoCAD's own TRIM (the executor
+            // catches this and runs it in command context).
             case Polyline:
-                throw new InvalidOperationException(
-                    $"{tool}: entity {handle} is a closed polyline (a rectangle, polygon or other closed shape), which trim_entity cannot trim. " +
-                    "Use trim_interactive: it starts AutoCAD's own TRIM so the user can click the part to remove.");
+                throw new NativeTrimRequiredException(
+                    $"{tool}: entity {handle} is a closed polyline (a rectangle, polygon or other closed shape).");
 
             default:
                 var dxf = target.GetRXClass().DxfName;
-                throw new InvalidOperationException(
-                    $"{tool}: entity {handle} is a {EntityKinds.FromDxfName(dxf)} ({dxf}). trim_entity supports lines, arcs and open " +
-                    "polylines only. Use trim_interactive for this shape: it starts AutoCAD's own TRIM so the user can click the part to remove.");
+                throw new NativeTrimRequiredException(
+                    $"{tool}: entity {handle} is a {EntityKinds.FromDxfName(dxf)} ({dxf}).");
         }
     }
 
     /// <summary>The boundaries Claude named. Read-only, so a boundary on a locked layer is fine. The target itself is ignored.</summary>
-    private static List<Curve> ResolveBoundaries(
+    internal static List<Curve> ResolveBoundaries(
         string tool, Transaction tr, Database db, Curve target, IReadOnlyList<string> handles)
     {
         List<Entity> entities;
@@ -270,7 +270,7 @@ public static partial class ModifyTools
     /// Boundaries when none were named (like AutoCAD's "select all"): every other curve on a layer that is on and thawed
     /// whose bounding box overlaps the target's.
     /// </summary>
-    private static List<Curve> FindBoundaries(string tool, Transaction tr, Database db, Curve target)
+    internal static List<Curve> FindBoundaries(string tool, Transaction tr, Database db, Curve target)
     {
         var targetBox = EntityDescriber.TryGetBox(target);
         var clock = Stopwatch.StartNew();

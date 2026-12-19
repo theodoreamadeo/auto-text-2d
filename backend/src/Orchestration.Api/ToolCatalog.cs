@@ -351,20 +351,24 @@ public static class ToolCatalog
 
     private static ToolUnion TrimEntityTool() => DefinePlain(
         "trim_entity",
-        "Trim (cut away) part of a line, arc or open polyline where other curves cross it, like AutoCAD's TRIM. " +
+        "Trim (cut away) part of ANY curve where other curves cross it, like AutoCAD's TRIM: lines, arcs, circles, rectangles and other " +
+        "polylines, polygons, ellipses, splines. You choose the part by a point, so the user does not have to click: describe the part, " +
+        "work out a point on it, and call this. (If you cannot tell which part the user means, use trim_interactive so they click.) " +
         "'pickPoint' must be a point ON THE PART TO REMOVE (the piece you would click on in AutoCAD), NOT the part to keep. " +
         "The entity is cut at every point where a boundary curve crosses it, the piece containing pickPoint is deleted, and the other pieces stay. " +
         "'boundaryHandles' lists the curves to trim against; omit it to trim against every other visible curve that overlaps the entity. " +
-        "IMPORTANT: handles change. The original entity is erased and each remaining piece is a NEW entity; use the handles in the result, not the old one. " +
-        "Fails (changing nothing) if no boundary crosses the entity, if pickPoint is exactly on a cut point, or if the entity is on a locked layer. " +
-        "Not supported as the thing being trimmed: circles, closed polylines (rectangles and polygons), ellipses, splines. " +
-        "For those, use trim_interactive: it starts AutoCAD's own TRIM so the user can click the parts to remove.",
+        "Lines, arcs and open polylines are trimmed by our own exact engine; every other shape is trimmed by AutoCAD's own TRIM command (the result's " +
+        "'engine' says which). Either way the result lists what changed in 'erased', 'created' and 'modified' (a circle cut into an arc: the circle is " +
+        "erased and an arc is created; AutoCAD's TRIM may instead shorten an entity in place, which shows in 'modified' and keeps its handle). " +
+        "IMPORTANT: handles can change, so use the handles in the result, not the old one. " +
+        "Fails and changes NOTHING (everything is rolled back) if no boundary crosses the entity, if pickPoint is exactly on a cut point, if the entity is on a locked layer, " +
+        "or if AutoCAD cannot do it right now. A circle needs at least two crossing points to be trimmed.",
         new()
         {
             ["handle"] = Json(new
             {
                 type = "string",
-                description = "Handle (hexadecimal text) of the line, arc or open polyline to trim.",
+                description = "Handle (hexadecimal text) of the curve to trim (line, arc, circle, polyline, ellipse, spline).",
             }),
             ["pickPoint"] = Point("A point [x, y] on the piece to REMOVE. It does not need to be exactly on the entity: the nearest piece is removed.", allow3d: false),
             ["boundaryHandles"] = Json(new
@@ -440,11 +444,10 @@ public static class ToolCatalog
     private static ToolUnion TrimInteractiveTool() => DefinePlain(
         "trim_interactive",
         "Let the USER trim in AutoCAD by clicking: starts AutoCAD's own TRIM command and waits while they click each part to remove. " +
-        "It works on EVERY shape AutoCAD can trim, including circles, rectangles and other closed polylines, polygons, ellipses and splines, " +
-        "which trim_entity cannot do. The user clicks as many parts as they like, then finishes with right-click or Enter; Esc stops. " +
-        "Use it when the user wants to trim such a shape, when they say they want to trim it themselves or by clicking, " +
-        "or when trim_entity refused the shape. For a line, arc or open polyline that you can identify and place a pick point on, trim_entity is " +
-        "more exact; prefer it unless the user wants to click. " +
+        "It works on EVERY shape AutoCAD can trim, including circles, rectangles and other closed polylines, polygons, ellipses and splines. " +
+        "The user clicks as many parts as they like, then finishes with right-click or Enter; Esc stops. " +
+        "Use it when the user wants to trim by clicking or says they want to trim it themselves, or when you cannot tell which part they mean. " +
+        "When you can identify the entity and a point on the part to remove, trim_entity does the same without any clicks, for every shape: prefer it. " +
         "'boundaryHandles' are the cutting edges (a good idea when the user named them); omit it to cut against every visible curve. " +
         "CAUTION: in AutoCAD's quick TRIM mode, clicking an object that crosses nothing may delete it. " +
         "This blocks until the user is done (default up to 5 minutes). " +

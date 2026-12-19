@@ -77,6 +77,7 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
                     {
                         PickPlan pick => Prompt(doc, pick),
                         TrimPlan trim => await RunTrimAsync(doc, trim),
+                        TrimEntityPlan scripted => await ScriptedTrim.RunAsync(doc, scripted),
                         _ => throw new InvalidOperationException($"Unknown interactive plan '{plan.GetType().Name}'."),
                     });
                 }
@@ -110,8 +111,9 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
         // Resolve the cutting edges BEFORE touching anything: a bad handle is then a plain error, with TRIM never started.
         var edgeIds = plan.BoundaryHandles is null ? null : ResolveBoundaryIds(db, plan.BoundaryHandles);
 
-        var savedMode = ReadTrimExtendMode();
-        using var tracker = new TrimChangeTracker(db);
+        // The user's own TRIMEXTENDMODE is put back when this method ends, on every exit path.
+        using var sysvars = new SysvarScope();
+        using var tracker = new ChangeTracker(db);
 
         var status = "done";
         string? message = null;
@@ -119,13 +121,16 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
         {
             // Quick mode (1): every visible curve is a cutting edge and the first prompt is already "pick the part to remove".
             // Standard mode (0): we name the cutting edges first. Set explicitly so the prompt order is predictable, and READ IT
-            // BACK: if the write silently failed while the user is in quick mode, our cutting-edge ObjectIds would be fed to
-            // quick TRIM's "pick the object to trim" prompt, and the user's cutting edges would be trimmed or even deleted.
-            if (!TrySetTrimExtendMode(edgeIds is null ? 1 : 0))
+            // BACK (the scope does): if the write silently failed while the user is in quick mode, our cutting-edge ObjectIds
+            // would be fed to quick TRIM's "pick the object to trim" prompt, and the user's cutting edges would be trimmed or
+            // even deleted. So a mode AutoCAD will not keep means TRIM is not started at all.
+            try
             {
-                return TrimInteractiveResult.Empty(
-                    "failed",
-                    "Could not set AutoCAD's TRIM mode (TRIMEXTENDMODE), so TRIM was not started and nothing was changed.");
+                sysvars.Set("TRIMEXTENDMODE", edgeIds is null ? 1 : 0);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return TrimInteractiveResult.Empty("failed", $"{ex.Message} TRIM was not started and nothing was changed.");
             }
 
             editor.WriteMessage("\n" + plan.Prompt + "\n");
@@ -165,16 +170,12 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
             status = "failed";
             message = $"The trim session ended unexpectedly ({ex.GetType().Name}: {ex.Message}). Cuts made before that stay.";
         }
-        finally
-        {
-            WriteTrimExtendMode(savedMode);
-        }
 
         return DescribeTrim(db, tracker, status, message);
     }
 
     /// <summary>Turns the tracker's findings into the tool result, with short descriptions of up to 20 entities.</summary>
-    private static TrimInteractiveResult DescribeTrim(Database db, TrimChangeTracker tracker, string status, string? message)
+    private static TrimInteractiveResult DescribeTrim(Database db, ChangeTracker tracker, string status, string? message)
     {
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         var changes = tracker.Complete(tr);
@@ -244,53 +245,6 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
         catch (Exception)
         {
             return false;
-        }
-    }
-
-    // TRIMEXTENDMODE (0 = standard, 1 = quick) decides TRIM's prompt order. It is the user's setting, so it is saved and put
-    // back on every exit path. If it cannot be set (and confirmed by reading it back) TRIM is not started at all: running in
-    // an unknown mode could make our cutting-edge arguments trim or delete the edges themselves.
-
-    private static object? ReadTrimExtendMode()
-    {
-        try
-        {
-            return Application.GetSystemVariable("TRIMEXTENDMODE");
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Sets TRIMEXTENDMODE (as a short, the type AutoCAD uses) and confirms by reading it back.</summary>
-    private static bool TrySetTrimExtendMode(int mode)
-    {
-        try
-        {
-            Application.SetSystemVariable("TRIMEXTENDMODE", (short)mode);
-            return Convert.ToInt32(Application.GetSystemVariable("TRIMEXTENDMODE")) == mode;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    private static void WriteTrimExtendMode(object? value)
-    {
-        if (value is null)
-        {
-            return;
-        }
-
-        try
-        {
-            Application.SetSystemVariable("TRIMEXTENDMODE", value);
-        }
-        catch (Exception)
-        {
-            // Nothing sensible to do: see above.
         }
     }
 

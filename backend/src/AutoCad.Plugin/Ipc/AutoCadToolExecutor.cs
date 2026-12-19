@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using Autodesk.AutoCAD.ApplicationServices.Core;
+using AutoCad.Plugin.Tools;
 using Shared.Ipc;
-using Shared.Tools;
 
 namespace AutoCad.Plugin.Ipc;
 
@@ -31,14 +31,23 @@ public sealed class AutoCadToolExecutor
 
     private readonly SynchronizationContext _autoCadContext;
     private readonly IInteractiveHost? _interactiveHost;
+    private readonly Func<ToolCallRequest, object?> _dispatcher;
 
     /// <summary>1 while a pick is waiting for the user: only one prompt can be on screen at a time.</summary>
     private int _interactiveBusy;
 
-    public AutoCadToolExecutor(SynchronizationContext autoCadContext, IInteractiveHost? interactiveHost = null)
+    /// <param name="dispatcher">
+    /// Runs an ordinary tool on AutoCAD's UI thread. Defaults to the real one (under a document lock); a test passes its own so the
+    /// executor's behavior can be checked without AutoCAD.
+    /// </param>
+    public AutoCadToolExecutor(
+        SynchronizationContext autoCadContext,
+        IInteractiveHost? interactiveHost = null,
+        Func<ToolCallRequest, object?>? dispatcher = null)
     {
         _autoCadContext = autoCadContext;
         _interactiveHost = interactiveHost;
+        _dispatcher = dispatcher ?? ExecuteInAutoCad;
     }
 
     public ToolCallResponse Execute(ToolCallRequest request) =>
@@ -49,11 +58,11 @@ public sealed class AutoCadToolExecutor
     private ToolCallResponse ExecuteNormal(ToolCallRequest request)
     {
         var call = new PendingCall();
-        _autoCadContext.Post(_ => Run(call, request), null);
+        _autoCadContext.Post(_ => Run(call, request, _dispatcher), null);
 
         if (call.Done.Wait(StartTimeout))
         {
-            return call.ToResponse();
+            return Finish(call, request);
         }
 
         // Timed out. If AutoCAD has not started the call yet we can still cancel it, and then it is guaranteed
@@ -69,7 +78,7 @@ public sealed class AutoCadToolExecutor
         // It already started, so it will finish on its own; give it some time.
         if (call.Done.Wait(FinishGrace))
         {
-            return call.ToResponse();
+            return Finish(call, request);
         }
 
         return ToolCallResponse.Fail(
@@ -77,7 +86,33 @@ public sealed class AutoCadToolExecutor
             "It may still complete. Check the drawing (for example with list_entities) before retrying, so a change is not applied twice.");
     }
 
-    private static void Run(PendingCall call, ToolCallRequest request)
+    /// <summary>
+    /// The answer for a finished ordinary call. One case is not final: trim_entity's own engine cannot trim this shape (nothing
+    /// was changed), so the trim is handed to AutoCAD's own TRIM, which needs command context and therefore the interactive path.
+    /// </summary>
+    private ToolCallResponse Finish(PendingCall call, ToolCallRequest request)
+    {
+        if (call.Error is not NativeTrimRequiredException)
+        {
+            return call.ToResponse();
+        }
+
+        if (_interactiveHost is null)
+        {
+            return ToolCallResponse.Fail(call.Error.Message);
+        }
+
+        try
+        {
+            return RunInteractive(ToolDispatcher.PrepareScriptedTrim(request.Args));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ToolCallResponse.Fail(ex.Message);
+        }
+    }
+
+    private static void Run(PendingCall call, ToolCallRequest request, Func<ToolCallRequest, object?> dispatcher)
     {
         // Lost the race: the caller already gave up and cancelled us. Do nothing at all.
         if (Interlocked.CompareExchange(ref call.State, PendingCall.Running, PendingCall.Pending) != PendingCall.Pending)
@@ -87,7 +122,7 @@ public sealed class AutoCadToolExecutor
 
         try
         {
-            call.Result = ExecuteInAutoCad(request);
+            call.Result = dispatcher(request);
         }
         catch (Exception ex)
         {
@@ -134,10 +169,21 @@ public sealed class AutoCadToolExecutor
             return ToolCallResponse.Fail(ex.Message);
         }
 
+        return RunInteractive(plan);
+    }
+
+    /// <summary>Runs a validated plan in command context. Only one such request may be in flight: picks, trim sessions and scripted commands share one slot.</summary>
+    private ToolCallResponse RunInteractive(IInteractivePlan plan)
+    {
+        if (_interactiveHost is null)
+        {
+            return ToolCallResponse.Fail("Interactive picking is not available in this build of the plugin.");
+        }
+
         if (Interlocked.CompareExchange(ref _interactiveBusy, 1, 0) != 0)
         {
-            return ToolCallResponse.Ok(plan.Refused(
-                "busy", "AutoCAD is already waiting for the user (another pick or trim is in progress). Finish or cancel that one first."));
+            return plan.Refused(
+                "busy", "AutoCAD is already waiting for the user (another pick or trim is in progress). Finish or cancel that one first.");
         }
 
         try
@@ -159,10 +205,10 @@ public sealed class AutoCadToolExecutor
         if (!call.Started.Wait(StartTimeout) &&
             Interlocked.CompareExchange(ref call.State, PendingCall.Cancelled, PendingCall.Pending) == PendingCall.Pending)
         {
-            return ToolCallResponse.Ok(plan.Refused(
+            return plan.Refused(
                 "busy",
                 $"AutoCAD did not start it within {StartTimeout.TotalSeconds:0} seconds (it is probably busy with a command " +
-                "or a dialog), so nothing was shown to the user. Ask them to finish or cancel what they are doing in AutoCAD, then try again."));
+                "or a dialog), so nothing was shown to the user. Ask them to finish or cancel what they are doing in AutoCAD, then try again.");
         }
 
         // Phase 2: wait for the person. This is deliberately long.
@@ -177,7 +223,7 @@ public sealed class AutoCadToolExecutor
         host.CancelPrompt();
         var answeredAfterCancel = call.Done.Wait(CancelGrace);
 
-        return ToolCallResponse.Ok(plan.TimedOut(answeredAfterCancel ? call.Result : null, plan.Timeout));
+        return plan.TimedOut(answeredAfterCancel ? call.Result : null, plan.Timeout);
     }
 
     /// <summary>Runs on AutoCAD's UI thread. Starts the prompt and returns at once; the host reports back later.</summary>
@@ -196,7 +242,8 @@ public sealed class AutoCadToolExecutor
             var refusal = host.CheckReady();
             if (refusal is not null)
             {
-                call.Result = plan.Refused("busy", refusal);
+                // The plan's reply is already a complete response (a result for picks, an error for scripted edits): do not wrap it again.
+                call.Reply = plan.Refused("busy", refusal);
                 call.Done.Set();
                 return;
             }
@@ -240,11 +287,14 @@ public sealed class AutoCadToolExecutor
         public Exception? Error;
         public readonly ManualResetEventSlim Done = new(false);
 
+        /// <summary>A finished response that replaces the normal one (set when a plan refuses to start); null otherwise.</summary>
+        public ToolCallResponse? Reply;
+
         public ToolCallResponse ToResponse() =>
-            Error is null ? ToolCallResponse.Ok(Result) : ToolCallResponse.Fail(Error.Message);
+            Reply ?? (Error is null ? ToolCallResponse.Ok(Result) : ToolCallResponse.Fail(Error.Message));
     }
 
-    /// <summary>A pick in flight: like <see cref="PendingCall"/>, plus "started" and "the wait ran out".</summary>
+    /// <summary>An interactive request in flight: like <see cref="PendingCall"/>, plus "started" and "the wait ran out".</summary>
     private sealed class InteractiveCall : PendingCall
     {
         public readonly ManualResetEventSlim Started = new(false);
