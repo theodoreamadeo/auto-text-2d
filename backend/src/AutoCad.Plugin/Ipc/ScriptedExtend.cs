@@ -34,7 +34,7 @@ public static class ScriptedExtend
             prep.Frame,
             ChangeRules.TargetChanged(prep.TargetHandle),
             "the entity was not changed (AutoCAD may have picked a different object, or found no boundary to extend to)",
-            database => Verify(database, prep));
+            (database, _) => Verify(database, prep));
 
         var changes = await CommandRunner.RunScriptedAsync(doc, run);
         var summary = ChangeReport.Summarize(db, changes);

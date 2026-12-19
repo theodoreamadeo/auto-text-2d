@@ -16,7 +16,8 @@ namespace AutoCad.Plugin.Ipc;
 /// <param name="Succeeded">The rule over what changed that must hold for the run to count as a success (see <see cref="ChangeRules"/>).</param>
 /// <param name="NotChangedReason">What to tell Claude when <paramref name="Succeeded"/> does not hold.</param>
 /// <param name="Verify">
-/// An optional last check of the result itself (for example that an extended end really landed on a boundary), run once the rule holds.
+/// An optional last check of the result itself (for example that an extended end really landed on a boundary, or that a break left
+/// pieces ending exactly at the break points), run once the rule holds. It is given the drawing and what the command changed.
 /// Returns why the result is wrong, or null if it is fine. A wrong result is undone like any other failure.
 /// </param>
 public sealed record ScriptedRun(
@@ -26,7 +27,7 @@ public sealed record ScriptedRun(
     Box? FrameOn,
     Func<ChangeSet, bool> Succeeded,
     string NotChangedReason,
-    Func<Database, string?>? Verify = null)
+    Func<Database, ChangeSet, string?>? Verify = null)
 {
     /// <summary>The reason given when the target was not touched, used by trim-style runs.</summary>
     public const string TargetNotChanged =
@@ -59,6 +60,9 @@ public static class CommandRunner
 {
     /// <summary>How many times a command that is still waiting after the whole script is answered with Enter before giving up on it.</summary>
     private const int MaxEnterAttempts = 3;
+
+    /// <summary>How many times closing the UNDO group is tried before it is reported as left open.</summary>
+    private const int MaxUndoEndAttempts = 3;
 
     public static async Task<TrackedChanges> RunScriptedAsync(Document doc, ScriptedRun run)
     {
@@ -97,22 +101,37 @@ public static class CommandRunner
             }
             catch (Exception ex)
             {
-                failure = $"AutoCAD reported an error ({ex.Message}).";
+                failure = $"AutoCAD reported an error ({ex.Message}).{LastMessage()}";
+
+                // AutoCAD can raise an error while the command is still open at a prompt. Left open, that command would take the
+                // UNDO End below as an answer to its own prompt, and the undo group would stay open. End it first.
+                await EndLeftOverCommandAsync(doc, editor, commandName);
             }
 
             // Close the UNDO group. This must NOT be ignored: with the group still open, "success" would be a lie and any later undo
-            // would behave unpredictably.
+            // would behave unpredictably. A first failure can be a leftover cancel from the command above, so it is tried a few times.
             var groupStillOpen = false;
             if (groupOpen)
             {
-                try
+                Exception? endError = null;
+                for (var attempt = 0; attempt < MaxUndoEndAttempts; attempt++)
                 {
-                    await editor.CommandAsync(ToArguments(CommandScripts.UndoEnd, ids, editor));
+                    try
+                    {
+                        await editor.CommandAsync(ToArguments(CommandScripts.UndoEnd, ids, editor));
+                        endError = null;
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        endError = ex;
+                    }
                 }
-                catch (Exception ex)
+
+                if (endError is not null)
                 {
                     groupStillOpen = true;
-                    failure ??= $"AutoCAD could not close the undo group ({ex.Message}).";
+                    failure ??= $"AutoCAD could not close the undo group ({endError.Message}).";
                 }
             }
 
@@ -137,7 +156,7 @@ public static class CommandRunner
             {
                 try
                 {
-                    failure = verify(db);
+                    failure = verify(db, changes.Set);
                 }
                 catch (Exception ex)
                 {
@@ -205,8 +224,44 @@ public static class CommandRunner
         }
 
         return IsActive(doc, commandName)
-            ? "it was still waiting for input after the whole script and could not be ended."
+            ? $"it was still waiting for input after the whole script and could not be ended.{LastMessage()}"
             : "it was still waiting for input after the whole script (its prompts did not match what was expected) and was ended.";
+    }
+
+    /// <summary>
+    /// After an error, ends the command if it is still open by answering Enter (through CommandAsync, so this stays in command context).
+    /// Bounded, and never throws: the caller is already reporting a failure.
+    /// </summary>
+    private static async Task EndLeftOverCommandAsync(Document doc, Editor editor, string commandName)
+    {
+        for (var attempt = 0; attempt < MaxEnterAttempts && IsActive(doc, commandName); attempt++)
+        {
+            try
+            {
+                await AwaitCommandAsync(editor.CommandAsync(""));
+            }
+            catch (Exception)
+            {
+                // Try again, up to the bound: whatever AutoCAD objects to, the command must not be left open.
+            }
+        }
+    }
+
+    /// <summary>
+    /// The last message AutoCAD wrote on its command line (the LASTPROMPT variable), as a sentence for an error: it names the prompt a
+    /// script went wrong at ("Specify first break point:", "Invalid point."). Empty if AutoCAD will not say.
+    /// </summary>
+    private static string LastMessage()
+    {
+        try
+        {
+            var text = Convert.ToString(Application.GetSystemVariable("LASTPROMPT"))?.Trim();
+            return string.IsNullOrEmpty(text) ? "" : $" AutoCAD's last command-line message was: \"{(text.Length > 200 ? text[..200] : text)}\".";
+        }
+        catch (Exception)
+        {
+            return "";
+        }
     }
 
     private static async Task AwaitCommandAsync(Editor.CommandResult result) => await result;

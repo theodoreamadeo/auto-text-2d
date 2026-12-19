@@ -19,7 +19,7 @@ public static partial class ToolDispatcher
     /// </summary>
     public static bool IsInteractive(string tool) =>
         tool is "pick_from_drawing" or "trim_interactive" or "extend_entity"
-            or "fillet_entities" or "fillet_polyline" or "chamfer_entities" or "chamfer_polyline";
+            or "fillet_entities" or "fillet_polyline" or "chamfer_entities" or "chamfer_polyline" or "break_entity";
 
     public const int DefaultTrimTimeoutSeconds = 300;
     public const int MinTrimTimeoutSeconds = 30;
@@ -35,6 +35,7 @@ public static partial class ToolDispatcher
         "fillet_polyline" => PrepareFilletPolyline(args),
         "chamfer_entities" => PrepareChamfer(args),
         "chamfer_polyline" => PrepareChamferPolyline(args),
+        "break_entity" => PrepareBreak(args),
         _ => throw new InvalidOperationException($"'{tool}' is not an interactive tool."),
     };
 

@@ -48,6 +48,14 @@ public sealed record ChamferEntitiesPlan(
 public sealed record ChamferPolylinePlan(string Handle, double Distance1, double Distance2, TimeSpan Timeout)
     : ScriptedEditPlan("chamfer_polyline", "CHAMFER", Timeout);
 
+/// <summary>A validated break_entity request: remove the part of one entity between two points, or split it at one point.</summary>
+/// <param name="Handle">The line, arc, circle or lightweight polyline to break.</param>
+/// <param name="FirstPoint">World [x, y] where the break starts.</param>
+/// <param name="SecondPoint">World [x, y] where it ends; null = split at <paramref name="FirstPoint"/>, no gap.</param>
+/// <param name="Timeout">How long to wait for AutoCAD to start and finish.</param>
+public sealed record BreakEntityPlan(string Handle, (double X, double Y) FirstPoint, (double X, double Y)? SecondPoint, TimeSpan Timeout)
+    : ScriptedEditPlan("break_entity", "BREAK", Timeout);
+
 /// <summary>A validated extend_entity request.</summary>
 /// <param name="Handle">The entity to extend.</param>
 /// <param name="ExtendEnd">true = lengthen the entity's end point, false = its start point.</param>

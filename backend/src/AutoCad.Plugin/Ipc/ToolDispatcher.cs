@@ -30,7 +30,7 @@ public static partial class ToolDispatcher
         "offset_entity" => DispatchOffsetEntity(args),
         "trim_entity" => DispatchTrimEntity(args),
         "pick_from_drawing" or "trim_interactive" or "extend_entity"
-            or "fillet_entities" or "fillet_polyline" or "chamfer_entities" or "chamfer_polyline" => throw new InvalidOperationException(
+            or "fillet_entities" or "fillet_polyline" or "chamfer_entities" or "chamfer_polyline" or "break_entity" => throw new InvalidOperationException(
             $"{tool} needs AutoCAD's command context (it waits for the user or runs an AutoCAD command), so it must go through the executor's interactive path, not Dispatch."),
         _ => throw new InvalidOperationException($"Unknown tool '{tool}'."),
     };

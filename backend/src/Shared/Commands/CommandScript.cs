@@ -37,6 +37,7 @@ public static class CommandVocabulary
         "_.EXTEND",
         "_.FILLET",
         "_.CHAMFER",
+        "_.BREAK",
         "_.UNDO",
         "_.U",
     };
@@ -48,6 +49,7 @@ public static class CommandVocabulary
         "_.EXTEND",
         "_.FILLET",
         "_.CHAMFER",
+        "_.BREAK",
         "_Polyline",
         "_.UNDO",
         "_.U",
@@ -150,6 +152,28 @@ public static class CommandScripts
 
     /// <summary>CHAMFER's Polyline option: every corner of one polyline, selected by object.</summary>
     public static IReadOnlyList<CommandStep> ScriptedChamferPolyline(long polylineHandle) => WholePolyline("_.CHAMFER", polylineHandle);
+
+    /// <summary>
+    /// BREAK of one entity, chosen by OBJECT (no pick point), between two points. Answering the first prompt with an object leaves
+    /// BREAK with no first break point, so it asks for it straight away ("Specify first break point:"): the two points are simply
+    /// the first and the second break point. The "First point" keyword is NOT sent: that prompt does not take it (it is only offered
+    /// after an object is PICKED with a point, which also fixes the first break point). Both points are COORDINATES that must land
+    /// exactly where asked, so each carries the snap override (a running object snap would move it).
+    /// For a split at ONE point the same point is given twice, which BREAK treats as a break with no gap.
+    /// </summary>
+    public static IReadOnlyList<CommandStep> ScriptedBreak(long handle, double firstX, double firstY, double secondX, double secondY)
+    {
+        IReadOnlyList<CommandStep> steps =
+        [
+            new TokenStep("_.BREAK"),
+            new ObjectStep(handle),
+            new PointStep(firstX, firstY, SnapOverride: true),
+            new PointStep(secondX, secondY, SnapOverride: true),
+        ];
+
+        CommandVocabulary.Validate(steps);
+        return steps;
+    }
 
     private static IReadOnlyList<CommandStep> TwoPicks(string command, double firstX, double firstY, double secondX, double secondY)
     {

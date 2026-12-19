@@ -31,6 +31,7 @@ public static class ToolCatalog
         FilletPolylineTool(),
         ChamferEntitiesTool(),
         ChamferPolylineTool(),
+        BreakEntityTool(),
         PickFromDrawingTool(),
         GetSelectionTool(),
         TrimInteractiveTool(),
@@ -522,6 +523,32 @@ public static class ToolCatalog
             ["distance2"] = Number("Optional. Distance along the second segment of each corner. Omit to use distance1. Must be greater than 0."),
         },
         "handle", "distance1");
+
+    private static ToolUnion BreakEntityTool() => DefinePlain(
+        "break_entity",
+        "Cut a gap out of a line, arc, circle or polyline between two points, or split an open entity in two at one point, like AutoCAD's BREAK. The user does not have to click: " +
+        "you give the points as coordinates and they are used EXACTLY (they are projected onto the entity if they are not exactly on it, but a point far from the entity is refused). " +
+        "Two points ('firstPoint' and 'secondPoint'): the part of the entity between them is removed. For a line, arc or open polyline the order of the two points does not matter; " +
+        "the entity keeps its handle for ONE of the two pieces ('modified') and the other piece is a NEW entity ('created'), so use the handles in the result; a gap that reaches an end just shortens the entity. " +
+        "For a CLOSED shape (a circle, or a closed polyline such as a rectangle) the ORDER MATTERS: the part removed runs FORWARD from firstPoint to secondPoint, which is COUNTER-CLOCKWISE for a circle " +
+        "(for a polyline, in the direction its vertices run). Example: on a circle centred at the origin with radius r, firstPoint (r, 0) and secondPoint (0, r) removes the upper-right quarter (0 to 90 degrees) and keeps the other three, " +
+        "while firstPoint (0, r) and secondPoint (r, 0) removes the other three quarters (90 round to 360 degrees) and keeps only that upper-right quarter. A circle becomes an ARC (the circle is 'erased', a new arc is 'created'); " +
+        "a closed polyline becomes an open polyline (still the same handle, 'modified'). " +
+        "One point only ('firstPoint' alone): the entity is split at that point with no gap, into two pieces; this works only for an open entity (line, arc, open polyline) and the point must not be at an end. " +
+        "A closed shape needs two points. Both points at the two ends of an open entity would remove all of it: use erase_entities instead. Ellipses and splines are not supported. " +
+        "The result lists 'erased', 'created' and 'modified' handles and describes the pieces; check them before telling the user what happened. " +
+        "The result is checked against the request and fails and changes NOTHING (everything is rolled back) if AutoCAD did not break exactly where asked, " +
+        "if the entity is on a locked layer, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["handle"] = Json(new { type = "string", description = "Handle (hexadecimal text) of the line, arc, circle or lightweight polyline to break." }),
+            ["firstPoint"] = Point("Where the break starts, as world [x, y]. Projected onto the entity.", allow3d: false),
+            ["secondPoint"] = Point(
+                "Optional. Where the break ends, as world [x, y]. Omit to split an open entity at firstPoint with no gap. " +
+                "Required for a circle or a closed polyline, where the part removed runs forward (counter-clockwise for a circle) from firstPoint to secondPoint.",
+                allow3d: false),
+        },
+        "handle", "firstPoint");
 
     // ------------------------------------------------------------------ interactive tools (wait for the user)
 
