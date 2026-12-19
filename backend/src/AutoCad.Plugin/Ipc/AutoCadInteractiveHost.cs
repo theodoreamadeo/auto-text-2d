@@ -78,6 +78,7 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
                         PickPlan pick => Prompt(doc, pick),
                         TrimPlan trim => await RunTrimAsync(doc, trim),
                         TrimEntityPlan scripted => await ScriptedTrim.RunAsync(doc, scripted),
+                        ExtendEntityPlan extend => await ScriptedExtend.RunAsync(doc, extend),
                         _ => throw new InvalidOperationException($"Unknown interactive plan '{plan.GetType().Name}'."),
                     });
                 }

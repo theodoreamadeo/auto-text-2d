@@ -268,9 +268,10 @@ public static partial class ModifyTools
 
     /// <summary>
     /// Boundaries when none were named (like AutoCAD's "select all"): every other curve on a layer that is on and thawed
-    /// whose bounding box overlaps the target's.
+    /// whose bounding box overlaps the target's. <paramref name="requireOverlap"/> false drops the overlap test, for commands
+    /// that reach beyond the target (extend grows an end toward curves that do not touch it yet).
     /// </summary>
-    internal static List<Curve> FindBoundaries(string tool, Transaction tr, Database db, Curve target)
+    internal static List<Curve> FindBoundaries(string tool, Transaction tr, Database db, Curve target, bool requireOverlap = true)
     {
         var targetBox = EntityDescriber.TryGetBox(target);
         var clock = Stopwatch.StartNew();
@@ -304,7 +305,7 @@ public static partial class ModifyTools
                 continue;
             }
 
-            if (targetBox is { } box && (EntityDescriber.TryGetBox(curve) is not { } other || !box.Overlaps(other)))
+            if (requireOverlap && targetBox is { } box && (EntityDescriber.TryGetBox(curve) is not { } other || !box.Overlaps(other)))
             {
                 continue;
             }
@@ -312,8 +313,9 @@ public static partial class ModifyTools
             result.Add(curve);
             if (result.Count > MaxBoundaries)
             {
-                throw new InvalidOperationException(
-                    $"{tool}: more than {MaxBoundaries} curves overlap the entity; pass 'boundaryHandles' to say which ones to trim against.");
+                throw new InvalidOperationException(requireOverlap
+                    ? $"{tool}: more than {MaxBoundaries} curves overlap the entity; pass 'boundaryHandles' to say which ones to trim against."
+                    : $"{tool}: the drawing has more than {MaxBoundaries} curves to use as boundaries; pass 'boundaryHandles' to say which ones.");
             }
         }
 

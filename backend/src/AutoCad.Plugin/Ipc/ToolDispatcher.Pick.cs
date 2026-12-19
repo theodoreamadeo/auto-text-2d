@@ -13,10 +13,11 @@ public static partial class ToolDispatcher
     public const int MaxPickPromptLength = 200;
 
     /// <summary>
-    /// Tools that wait for the user. They cannot go through <see cref="Dispatch"/> (which holds AutoCAD's UI thread for the
-    /// whole call); the executor runs them through its interactive path instead.
+    /// Tools that wait for the user, and tools that drive an AutoCAD command themselves (extend_entity). Both need AutoCAD's command
+    /// context, so they cannot go through <see cref="Dispatch"/> (which holds AutoCAD's UI thread for the whole call); the executor
+    /// runs them through its interactive path instead.
     /// </summary>
-    public static bool IsInteractive(string tool) => tool is "pick_from_drawing" or "trim_interactive";
+    public static bool IsInteractive(string tool) => tool is "pick_from_drawing" or "trim_interactive" or "extend_entity";
 
     public const int DefaultTrimTimeoutSeconds = 300;
     public const int MinTrimTimeoutSeconds = 30;
@@ -27,6 +28,7 @@ public static partial class ToolDispatcher
     {
         "pick_from_drawing" => PreparePick(args),
         "trim_interactive" => PrepareTrimInteractive(args),
+        "extend_entity" => PrepareExtend(args),
         _ => throw new InvalidOperationException($"'{tool}' is not an interactive tool."),
     };
 

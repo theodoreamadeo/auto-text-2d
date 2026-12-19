@@ -162,6 +162,47 @@ public static partial class ToolDispatcher
         return (parsed.Handle.Trim(), pick, boundaries);
     }
 
+    /// <summary>How long a scripted extend may take to start and finish; the command itself is over in well under a second.</summary>
+    public const int ScriptedExtendTimeoutSeconds = 30;
+
+    /// <summary>
+    /// Validates an extend_entity request into a plan for AutoCAD's own EXTEND, which needs command context (so, like the interactive
+    /// tools, it runs through the executor's interactive path). Touches no AutoCAD types, so it is safe on any thread.
+    /// </summary>
+    public static ExtendEntityPlan PrepareExtend(JsonElement args)
+    {
+        const string tool = "extend_entity";
+        var parsed = ParseArgs<ExtendEntityArgs>(args, tool);
+
+        if (string.IsNullOrWhiteSpace(parsed.Handle))
+        {
+            throw new InvalidOperationException($"{tool}: 'handle' is required.");
+        }
+
+        var end = parsed.End?.Trim().ToLowerInvariant();
+        if (end is not ("start" or "end"))
+        {
+            throw new InvalidOperationException(
+                $"{tool}: 'end' must be 'start' or 'end' (the entity's own start or end point, as get_entities reports them); got '{parsed.End}'.");
+        }
+
+        // Omitted means "extend up to any other visible curve"; an EMPTY list would silently mean the same, which is not what a
+        // model that wrote [] intended, so it is refused (the same rule as trim_entity).
+        List<string>? boundaries = null;
+        if (parsed.BoundaryHandles is not null)
+        {
+            if (parsed.BoundaryHandles.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"{tool}: 'boundaryHandles' is empty. List at least one boundary handle, or omit it to extend up to any other curve.");
+            }
+
+            boundaries = RequireHandles(parsed.BoundaryHandles, tool, "boundaryHandles");
+        }
+
+        return new ExtendEntityPlan(parsed.Handle.Trim(), end == "end", boundaries, TimeSpan.FromSeconds(ScriptedExtendTimeoutSeconds));
+    }
+
     // ------------------------------------------------------------------ shared validation
 
     /// <summary>1 to <see cref="ModifyTools.MaxHandles"/> non-blank handles, trimmed. Hex validity is checked later by the resolver.</summary>

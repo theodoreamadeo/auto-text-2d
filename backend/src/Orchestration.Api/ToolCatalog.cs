@@ -26,6 +26,7 @@ public static class ToolCatalog
         TransformEntitiesTool(),
         OffsetEntityTool(),
         TrimEntityTool(),
+        ExtendEntityTool(),
         PickFromDrawingTool(),
         GetSelectionTool(),
         TrimInteractiveTool(),
@@ -381,6 +382,42 @@ public static class ToolCatalog
             }),
         },
         "handle", "pickPoint");
+
+    private static ToolUnion ExtendEntityTool() => DefinePlain(
+        "extend_entity",
+        "Lengthen one end of a line, arc or OPEN polyline until it meets another curve, like AutoCAD's EXTEND. The user does not have to click: " +
+        "you say which entity and which end, and it grows in a straight line (or along the arc's circle) up to the NEAREST boundary curve it would reach. " +
+        "'end' is 'start' or 'end': the entity's own start or end point, as get_entities reports them (a line's startPoint or endPoint); " +
+        "work out which end points toward the boundary the user means. " +
+        "'boundaryHandles' lists the curves to extend up to; omit it to use every other visible curve in the drawing, and the end stops at the nearest. " +
+        "Only a boundary that actually lies in the path of the extension counts: a curve that would only be reached by imagining it longer does not. " +
+        "The entity keeps its handle (it is changed in place), so the result lists it under 'modified'; check 'erased', 'created' and 'modified' before telling the user what happened. " +
+        "Fails and changes NOTHING (everything is rolled back) if no boundary lies in the path, if the entity is closed (a circle, a rectangle or other closed polyline has no ends), " +
+        "if it is on a locked layer, if AutoCAD extended the wrong end or stopped short of a boundary, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["handle"] = Json(new
+            {
+                type = "string",
+                description = "Handle (hexadecimal text) of the line, arc or open polyline to extend.",
+            }),
+            ["end"] = Json(new
+            {
+                type = "string",
+                @enum = new[] { "start", "end" },
+                description = "Which end to lengthen: the entity's start point or its end point. A line's start is its startPoint, its end is its endPoint; " +
+                              "an arc starts at its startAngleDeg and runs counter-clockwise to its endAngleDeg; a polyline starts at its first vertex and ends at its last.",
+            }),
+            ["boundaryHandles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Optional. Handles of the curves (line, arc, circle, ellipse, polyline, spline) to extend up to. Omit to use every other visible curve.",
+            }),
+        },
+        "handle", "end");
 
     // ------------------------------------------------------------------ interactive tools (wait for the user)
 

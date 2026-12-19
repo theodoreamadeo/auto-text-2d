@@ -29,8 +29,8 @@ public static partial class ToolDispatcher
         "transform_entities" => DispatchTransformEntities(args),
         "offset_entity" => DispatchOffsetEntity(args),
         "trim_entity" => DispatchTrimEntity(args),
-        "pick_from_drawing" or "trim_interactive" => throw new InvalidOperationException(
-            $"{tool} waits for the user, so it must go through the executor's interactive path, not Dispatch."),
+        "pick_from_drawing" or "trim_interactive" or "extend_entity" => throw new InvalidOperationException(
+            $"{tool} needs AutoCAD's command context (it waits for the user or runs an AutoCAD command), so it must go through the executor's interactive path, not Dispatch."),
         _ => throw new InvalidOperationException($"Unknown tool '{tool}'."),
     };
 

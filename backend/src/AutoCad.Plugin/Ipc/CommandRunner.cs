@@ -13,13 +13,36 @@ namespace AutoCad.Plugin.Ipc;
 /// <param name="Sysvars">System variables the command depends on: set, confirmed, restored. If AutoCAD will not keep one, the command is not started.</param>
 /// <param name="OptionalSysvars">System variables that only make the command smoother (e.g. no selection-cycling chooser): set if possible, restored, never a reason to refuse.</param>
 /// <param name="FrameOn">World box to frame in the view before running (for commands that select by a point); null = leave the view alone.</param>
-/// <param name="MustChange">Handle of the entity that MUST be erased or modified for the run to count as a success.</param>
+/// <param name="Succeeded">The rule over what changed that must hold for the run to count as a success (see <see cref="ChangeRules"/>).</param>
+/// <param name="NotChangedReason">What to tell Claude when <paramref name="Succeeded"/> does not hold.</param>
+/// <param name="Verify">
+/// An optional last check of the result itself (for example that an extended end really landed on a boundary), run once the rule holds.
+/// Returns why the result is wrong, or null if it is fine. A wrong result is undone like any other failure.
+/// </param>
 public sealed record ScriptedRun(
     IReadOnlyList<CommandStep> Steps,
-    IReadOnlyList<(string Name, int Value)> Sysvars,
-    IReadOnlyList<(string Name, int Value)> OptionalSysvars,
+    IReadOnlyList<(string Name, double Value)> Sysvars,
+    IReadOnlyList<(string Name, double Value)> OptionalSysvars,
     Box? FrameOn,
-    long MustChange);
+    Func<ChangeSet, bool> Succeeded,
+    string NotChangedReason,
+    Func<Database, string?>? Verify = null)
+{
+    /// <summary>The reason given when the target was not touched, used by trim-style runs.</summary>
+    public const string TargetNotChanged =
+        "the entity was not changed (AutoCAD may have picked a different object, or found nothing to cut)";
+
+    /// <summary>A trim-style run: it succeeded if <paramref name="mustChange"/> (a handle) was erased or modified.</summary>
+    public ScriptedRun(
+        IReadOnlyList<CommandStep> steps,
+        IReadOnlyList<(string Name, double Value)> sysvars,
+        IReadOnlyList<(string Name, double Value)> optionalSysvars,
+        Box? frameOn,
+        long mustChange)
+        : this(steps, sysvars, optionalSysvars, frameOn, ChangeRules.TargetChanged(mustChange), TargetNotChanged)
+    {
+    }
+}
 
 /// <summary>
 /// Runs an AutoCAD command that the PLUGIN drives (no user input), all-or-nothing. The whole command sits in one UNDO group; when
@@ -93,18 +116,41 @@ public static class CommandRunner
                 }
             }
 
-            using var tr = db.TransactionManager.StartOpenCloseTransaction();
-            var changes = tracker.Complete(tr);
-
-            if (failure is null && !changes.Set.Erased.Contains(run.MustChange) && !changes.Set.Modified.Contains(run.MustChange))
+            // Classify, then CLOSE the transaction before anything else touches the drawing: an open-close transaction keeps every
+            // entity it read (the target included) open for read until it is disposed, and the rollback below has to rewrite
+            // exactly those entities. The tracker also stops watching here, so the undo is not mistaken for part of the command.
+            TrackedChanges changes;
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
             {
-                failure = "the entity was not changed (AutoCAD may have picked a different object, or found nothing to cut)";
+                changes = tracker.Complete(tr);
+            }
+
+            tracker.Dispose();
+
+            if (failure is null && !run.Succeeded(changes.Set))
+            {
+                failure = run.NotChangedReason;
+            }
+
+            // The command changed what it should; is the RESULT right? (A check that itself fails counts as a wrong result.)
+            if (failure is null && run.Verify is { } verify)
+            {
+                try
+                {
+                    failure = verify(db);
+                }
+                catch (Exception ex)
+                {
+                    failure = $"the result could not be checked ({ex.Message})";
+                }
             }
 
             if (failure is null)
             {
                 return changes;
             }
+
+            failure = Sentence(failure);
 
             // A group that would not close: do not try to undo (it is unclear what "undo" would reverse) and do not claim a rollback.
             if (groupStillOpen)
@@ -164,6 +210,9 @@ public static class CommandRunner
     }
 
     private static async Task AwaitCommandAsync(Editor.CommandResult result) => await result;
+
+    /// <summary>The reason as a full sentence, so it reads properly in front of "Everything was rolled back".</summary>
+    private static string Sentence(string text) => text.EndsWith('.') || text.EndsWith('!') || text.EndsWith('?') ? text : text + ".";
 
     /// <summary>True while <paramref name="commandName"/> is running. CMDNAMES lists every active command, nested ones included.</summary>
     private static bool IsActive(Document doc, string commandName)

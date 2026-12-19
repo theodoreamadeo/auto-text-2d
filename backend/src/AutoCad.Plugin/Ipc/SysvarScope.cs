@@ -1,4 +1,6 @@
+using System.Globalization;
 using Autodesk.AutoCAD.ApplicationServices.Core;
+using Shared.Commands;
 
 namespace AutoCad.Plugin.Ipc;
 
@@ -15,8 +17,9 @@ public sealed class SysvarScope : IDisposable
     /// <summary>
     /// Sets <paramref name="name"/> and confirms it. Throws <see cref="InvalidOperationException"/> if AutoCAD does not have the
     /// variable, rejects the value, or does not keep it. Whatever was changed is still restored by <see cref="Dispose"/>.
+    /// Whole numbers (modes) and decimals (a fillet radius) both work.
     /// </summary>
-    public void Set(string name, int value)
+    public void Set(string name, double value)
     {
         var original = Read(name);
 
@@ -25,14 +28,15 @@ public sealed class SysvarScope : IDisposable
 
         Write(name, original, value);
 
-        if (Convert.ToInt32(Read(name)) != value)
+        if (Math.Abs(Convert.ToDouble(Read(name), CultureInfo.InvariantCulture) - value) > 1e-9)
         {
-            throw new InvalidOperationException($"AutoCAD did not keep {name} = {value} when it was read back.");
+            throw new InvalidOperationException(
+                $"AutoCAD did not keep {name} = {value.ToString(CultureInfo.InvariantCulture)} when it was read back.");
         }
     }
 
     /// <summary>Like <see cref="Set"/> but for a variable that is only a nicety: returns false instead of throwing.</summary>
-    public bool TrySet(string name, int value)
+    public bool TrySet(string name, double value)
     {
         try
         {
@@ -54,7 +58,7 @@ public sealed class SysvarScope : IDisposable
             {
                 // Same type-tolerant write as Set: writing the original object back as it came out of GetSystemVariable is NOT
                 // safe, because the type GetSystemVariable reports is not always the type SetSystemVariable accepts.
-                Write(name, original, Convert.ToDouble(original));
+                Write(name, original, Convert.ToDouble(original, CultureInfo.InvariantCulture));
             }
             catch (Exception)
             {
@@ -78,31 +82,12 @@ public sealed class SysvarScope : IDisposable
     }
 
     /// <summary>
-    /// Writes a whole-number value, trying the numeric types AutoCAD may expect: the type the current value came back as, then
-    /// 16-bit, 32-bit and floating point. AutoCAD answers eInvalidInput to a value of the wrong type, and GetSystemVariable does not
-    /// always report the type SetSystemVariable wants (TRIMEXTENDMODE is the known case), so guessing from the current value alone
-    /// is not enough.
+    /// Writes a number, trying the types AutoCAD may expect in the order <see cref="SysvarValues.Candidates"/> gives (the type
+    /// the current value came back as first). The first one AutoCAD accepts wins.
     /// </summary>
     private static void Write(string name, object current, double value)
     {
-        var attempts = new List<object>();
-        void Offer(object candidate)
-        {
-            if (attempts.All(a => a.GetType() != candidate.GetType()))
-            {
-                attempts.Add(candidate);
-            }
-        }
-
-        Offer(current switch
-        {
-            short => (short)value,
-            double => value,
-            _ => (int)value,
-        });
-        Offer((short)value);
-        Offer((int)value);
-        Offer(value);
+        var attempts = SysvarValues.Candidates(current.GetType(), value);
 
         Exception? last = null;
         foreach (var candidate in attempts)
@@ -119,7 +104,7 @@ public sealed class SysvarScope : IDisposable
         }
 
         throw new InvalidOperationException(
-            $"AutoCAD would not accept {name} = {value} ({last?.Message}; tried {string.Join(", ", attempts.Select(a => a.GetType().Name))}; " +
-            $"the current value is reported as {current.GetType().Name}).");
+            $"AutoCAD would not accept {name} = {value.ToString(CultureInfo.InvariantCulture)} ({last?.Message}; " +
+            $"tried {string.Join(", ", attempts.Select(a => a.GetType().Name))}; the current value is reported as {current.GetType().Name}).");
     }
 }
