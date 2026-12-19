@@ -17,7 +17,9 @@ public static partial class ToolDispatcher
     /// context, so they cannot go through <see cref="Dispatch"/> (which holds AutoCAD's UI thread for the whole call); the executor
     /// runs them through its interactive path instead.
     /// </summary>
-    public static bool IsInteractive(string tool) => tool is "pick_from_drawing" or "trim_interactive" or "extend_entity";
+    public static bool IsInteractive(string tool) =>
+        tool is "pick_from_drawing" or "trim_interactive" or "extend_entity"
+            or "fillet_entities" or "fillet_polyline" or "chamfer_entities" or "chamfer_polyline";
 
     public const int DefaultTrimTimeoutSeconds = 300;
     public const int MinTrimTimeoutSeconds = 30;
@@ -29,6 +31,10 @@ public static partial class ToolDispatcher
         "pick_from_drawing" => PreparePick(args),
         "trim_interactive" => PrepareTrimInteractive(args),
         "extend_entity" => PrepareExtend(args),
+        "fillet_entities" => PrepareFillet(args),
+        "fillet_polyline" => PrepareFilletPolyline(args),
+        "chamfer_entities" => PrepareChamfer(args),
+        "chamfer_polyline" => PrepareChamferPolyline(args),
         _ => throw new InvalidOperationException($"'{tool}' is not an interactive tool."),
     };
 

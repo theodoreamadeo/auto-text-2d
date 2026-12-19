@@ -27,6 +27,10 @@ public static class ToolCatalog
         OffsetEntityTool(),
         TrimEntityTool(),
         ExtendEntityTool(),
+        FilletEntitiesTool(),
+        FilletPolylineTool(),
+        ChamferEntitiesTool(),
+        ChamferPolylineTool(),
         PickFromDrawingTool(),
         GetSelectionTool(),
         TrimInteractiveTool(),
@@ -418,6 +422,106 @@ public static class ToolCatalog
             }),
         },
         "handle", "end");
+
+    private const string KeepPointNote =
+        "A point ON THE PART TO KEEP (the part you would click in AutoCAD), not the part that will be cut away. " +
+        "It does not need to be exactly on the entity: the nearest point of the entity is used.";
+
+    private static ToolUnion FilletEntitiesTool() => DefinePlain(
+        "fillet_entities",
+        "Round the corner between two curves with an arc of a given radius, like AutoCAD's FILLET. Works on lines, arcs and polylines " +
+        "(circles, ellipses and splines are not supported). By default both entities are trimmed or extended so they meet the arc; " +
+        "radius 0 makes a sharp corner (both are cut or extended to meet exactly, no arc). The user does not have to click. " +
+        "'firstPoint' and 'secondPoint' say which part of each entity to KEEP, like clicking the part you keep. " +
+        "Leave both out ONLY when two straight lines meet at a corner (or nearly do, with a small gap): the middle of each is used, so each is kept whole. " +
+        "For an arc or a polyline BOTH points are required, because the middle of an arc or of a whole polyline says nothing about which corner or segment is meant. " +
+        "You MUST also give both when two lines cross each other or one ends in the middle of the other (even with a gap), because then there are several corners and only the points say which one; " +
+        "you get an error if they are missing. A point exactly at the corner is refused. To round one corner of a polyline (a rectangle's corner, say), pass the polyline's handle as BOTH 'first' and 'second' " +
+        "and give a point on each of the two neighbouring segments that meet there. To round EVERY corner of a polyline at once use fillet_polyline. " +
+        "Parallel lines are refused. Straight lines and arcs that are trimmed or extended keep their handles ('modified'); the new arc is in 'created'; " +
+        "polylines absorb the arc and stay 'modified'. Check 'erased', 'created' and 'modified' before telling the user what happened. " +
+        "Fails and changes NOTHING (everything is rolled back) if the radius is too large for the entities, if they cannot be made to meet, " +
+        "if AutoCAD picked a different object than you meant, if an entity is on a locked layer, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["first"] = Json(new { type = "string", description = "Handle (hexadecimal text) of the first line, arc or polyline." }),
+            ["second"] = Json(new
+            {
+                type = "string",
+                description = "Handle of the second line, arc or polyline. The SAME handle as 'first' rounds the corner between two segments of one polyline (then both points are required).",
+            }),
+            ["radius"] = Number("Fillet radius in drawing units, 0 or more. 0 = a sharp corner."),
+            ["firstPoint"] = Point("Optional. " + KeepPointNote, allow3d: false),
+            ["secondPoint"] = Point("Optional. " + KeepPointNote, allow3d: false),
+            ["trim"] = Json(new
+            {
+                type = "boolean",
+                description = "Optional, default true: trim or extend both entities to the arc. false = leave them as they are and only add the arc (needs two different entities and a radius above 0).",
+            }),
+        },
+        "first", "second", "radius");
+
+    private static ToolUnion FilletPolylineTool() => DefinePlain(
+        "fillet_polyline",
+        "Round EVERY corner of one polyline at once with an arc of a given radius, like AutoCAD's FILLET with its Polyline option: " +
+        "use it for \"round all the corners\" of a polyline, a rectangle or a polygon. The polyline keeps its handle (it is changed in place, so it is listed under 'modified'). " +
+        "A corner whose segments are too short for the radius is left sharp; read 'vertexCount' and 'hasArcs' in the result to see how many corners were rounded. " +
+        "To round only one corner use fillet_entities. Fails and changes NOTHING (rolled back) if no corner could be rounded, if the entity is not a polyline, " +
+        "if it is on a locked layer, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["handle"] = Json(new { type = "string", description = "Handle (hexadecimal text) of the polyline (a rectangle or polygon is one)." }),
+            ["radius"] = Number("Fillet radius in drawing units. Must be greater than 0."),
+        },
+        "handle", "radius");
+
+    private static ToolUnion ChamferEntitiesTool() => DefinePlain(
+        "chamfer_entities",
+        "Bevel the corner between two straight lines or polylines with a straight cut, like AutoCAD's CHAMFER (arcs and circles cannot be chamfered). " +
+        "'distance1' is how far back from the corner the cut starts along the FIRST entity and 'distance2' along the SECOND (default: the same as distance1). " +
+        "Both 0 makes a sharp corner (both are cut or extended to meet exactly). By default both entities are trimmed or extended to the chamfer. The user does not have to click. " +
+        "'firstPoint' and 'secondPoint' say which part of each entity to KEEP, like clicking the part you keep. " +
+        "Leave both out ONLY when two straight lines meet at a corner (or nearly do, with a small gap): the middle of each is used. For a polyline BOTH points are required. " +
+        "You MUST also give both when two lines cross each other or one ends in the middle of the other (even with a gap); you get an error if they are missing. A point exactly at the corner is refused. " +
+        "To chamfer one corner of a polyline, pass its handle as BOTH 'first' and 'second' and give a point on each of the two neighbouring segments that meet there; " +
+        "to chamfer EVERY corner use chamfer_polyline. Parallel lines are refused. Lines that are trimmed or extended keep their handles ('modified'); the new bevel line is in 'created'; " +
+        "polylines absorb it and stay 'modified'. Check 'erased', 'created' and 'modified' before telling the user what happened. " +
+        "Fails and changes NOTHING (everything is rolled back) if a distance is too large for the entities, if they cannot be made to meet, " +
+        "if AutoCAD picked a different object than you meant, if an entity is on a locked layer, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["first"] = Json(new { type = "string", description = "Handle (hexadecimal text) of the first line or polyline." }),
+            ["second"] = Json(new
+            {
+                type = "string",
+                description = "Handle of the second line or polyline. The SAME handle as 'first' bevels the corner between two segments of one polyline (then both points are required).",
+            }),
+            ["distance1"] = Number("Distance back from the corner along the FIRST entity, in drawing units, 0 or more."),
+            ["distance2"] = Number("Optional. Distance along the SECOND entity, 0 or more. Omit to use distance1."),
+            ["firstPoint"] = Point("Optional. " + KeepPointNote, allow3d: false),
+            ["secondPoint"] = Point("Optional. " + KeepPointNote, allow3d: false),
+            ["trim"] = Json(new
+            {
+                type = "boolean",
+                description = "Optional, default true: trim or extend both entities to the chamfer. false = leave them as they are and only add the chamfer line (needs two different entities and a distance above 0).",
+            }),
+        },
+        "first", "second", "distance1");
+
+    private static ToolUnion ChamferPolylineTool() => DefinePlain(
+        "chamfer_polyline",
+        "Bevel EVERY corner of one polyline at once, like AutoCAD's CHAMFER with its Polyline option: use it for \"chamfer all the corners\" of a polyline, rectangle or polygon. " +
+        "'distance1' is measured along the first segment of each corner and 'distance2' along the second (default: the same as distance1). " +
+        "The polyline keeps its handle (it is changed in place, so it is listed under 'modified'). A corner whose segments are too short for the distances is left sharp; " +
+        "read 'vertexCount' in the result to see how many corners were cut. To chamfer only one corner use chamfer_entities. " +
+        "Fails and changes NOTHING (rolled back) if no corner could be chamfered, if the entity is not a polyline, if it is on a locked layer, or if AutoCAD cannot do it right now.",
+        new()
+        {
+            ["handle"] = Json(new { type = "string", description = "Handle (hexadecimal text) of the polyline (a rectangle or polygon is one)." }),
+            ["distance1"] = Number("Distance back from each corner along its first segment, in drawing units. Must be greater than 0."),
+            ["distance2"] = Number("Optional. Distance along the second segment of each corner. Omit to use distance1. Must be greater than 0."),
+        },
+        "handle", "distance1");
 
     // ------------------------------------------------------------------ interactive tools (wait for the user)
 

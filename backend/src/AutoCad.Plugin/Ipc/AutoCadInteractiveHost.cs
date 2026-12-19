@@ -79,6 +79,10 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
                         TrimPlan trim => await RunTrimAsync(doc, trim),
                         TrimEntityPlan scripted => await ScriptedTrim.RunAsync(doc, scripted),
                         ExtendEntityPlan extend => await ScriptedExtend.RunAsync(doc, extend),
+                        FilletEntitiesPlan fillet => await ScriptedCorner.RunFilletAsync(doc, fillet),
+                        FilletPolylinePlan filletAll => await ScriptedCorner.RunFilletPolylineAsync(doc, filletAll),
+                        ChamferEntitiesPlan chamfer => await ScriptedCorner.RunChamferAsync(doc, chamfer),
+                        ChamferPolylinePlan chamferAll => await ScriptedCorner.RunChamferPolylineAsync(doc, chamferAll),
                         _ => throw new InvalidOperationException($"Unknown interactive plan '{plan.GetType().Name}'."),
                     });
                 }

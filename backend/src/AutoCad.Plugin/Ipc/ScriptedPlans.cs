@@ -21,6 +21,33 @@ public abstract record ScriptedEditPlan(string Tool, string CommandName, TimeSpa
         "Check the drawing with get_entities before retrying, so the edit is not applied twice.");
 }
 
+/// <summary>A validated fillet_entities request: round the corner between two entities (or two segments of one polyline).</summary>
+/// <param name="First">Handle of the first entity.</param>
+/// <param name="Second">Handle of the second entity; the same as <paramref name="First"/> for two segments of one polyline.</param>
+/// <param name="Radius">Fillet radius, 0 or more.</param>
+/// <param name="FirstPoint">World [x, y] on the part of the first entity to keep; null = the middle of the entity.</param>
+/// <param name="SecondPoint">World [x, y] on the part of the second entity to keep; null = the middle of the entity.</param>
+/// <param name="Trim">true = both entities are trimmed or extended to the arc.</param>
+/// <param name="Timeout">How long to wait for AutoCAD to start and finish.</param>
+public sealed record FilletEntitiesPlan(
+    string First, string Second, double Radius, (double X, double Y)? FirstPoint, (double X, double Y)? SecondPoint, bool Trim, TimeSpan Timeout)
+    : ScriptedEditPlan("fillet_entities", "FILLET", Timeout);
+
+/// <summary>A validated fillet_polyline request: round every corner of one polyline.</summary>
+public sealed record FilletPolylinePlan(string Handle, double Radius, TimeSpan Timeout)
+    : ScriptedEditPlan("fillet_polyline", "FILLET", Timeout);
+
+/// <summary>A validated chamfer_entities request: bevel the corner between two entities (or two segments of one polyline).</summary>
+/// <param name="Distance1">How far back along the first entity the chamfer starts.</param>
+/// <param name="Distance2">How far back along the second entity (already defaulted to <paramref name="Distance1"/> when omitted).</param>
+public sealed record ChamferEntitiesPlan(
+    string First, string Second, double Distance1, double Distance2, (double X, double Y)? FirstPoint, (double X, double Y)? SecondPoint, bool Trim, TimeSpan Timeout)
+    : ScriptedEditPlan("chamfer_entities", "CHAMFER", Timeout);
+
+/// <summary>A validated chamfer_polyline request: bevel every corner of one polyline.</summary>
+public sealed record ChamferPolylinePlan(string Handle, double Distance1, double Distance2, TimeSpan Timeout)
+    : ScriptedEditPlan("chamfer_polyline", "CHAMFER", Timeout);
+
 /// <summary>A validated extend_entity request.</summary>
 /// <param name="Handle">The entity to extend.</param>
 /// <param name="ExtendEnd">true = lengthen the entity's end point, false = its start point.</param>

@@ -35,6 +35,8 @@ public static class CommandVocabulary
     {
         "_.TRIM",
         "_.EXTEND",
+        "_.FILLET",
+        "_.CHAMFER",
         "_.UNDO",
         "_.U",
     };
@@ -44,6 +46,9 @@ public static class CommandVocabulary
     {
         "_.TRIM",
         "_.EXTEND",
+        "_.FILLET",
+        "_.CHAMFER",
+        "_Polyline",
         "_.UNDO",
         "_.U",
         "_Begin",
@@ -127,6 +132,45 @@ public static class CommandScripts
         CommandVocabulary.Validate(steps);
         return steps;
     }
+
+    /// <summary>
+    /// FILLET between two objects. The radius and trim mode are NOT typed into the command: the plugin sets FILLETRAD and TRIMMODE
+    /// first (and confirms them), so the script is only the two object picks. Each pick is on the part of that object to KEEP
+    /// (AutoCAD keeps the part nearest the pick); both are object selections, so snaps do not apply.
+    /// </summary>
+    public static IReadOnlyList<CommandStep> ScriptedFillet(double firstX, double firstY, double secondX, double secondY) =>
+        TwoPicks("_.FILLET", firstX, firstY, secondX, secondY);
+
+    /// <summary>CHAMFER between two objects. The distances and method are set through CHAMFERA, CHAMFERB, CHAMMODE and TRIMMODE, as for <see cref="ScriptedFillet"/>.</summary>
+    public static IReadOnlyList<CommandStep> ScriptedChamfer(double firstX, double firstY, double secondX, double secondY) =>
+        TwoPicks("_.CHAMFER", firstX, firstY, secondX, secondY);
+
+    /// <summary>FILLET's Polyline option: every corner of one polyline, selected by object (no point, so the view does not matter).</summary>
+    public static IReadOnlyList<CommandStep> ScriptedFilletPolyline(long polylineHandle) => WholePolyline("_.FILLET", polylineHandle);
+
+    /// <summary>CHAMFER's Polyline option: every corner of one polyline, selected by object.</summary>
+    public static IReadOnlyList<CommandStep> ScriptedChamferPolyline(long polylineHandle) => WholePolyline("_.CHAMFER", polylineHandle);
+
+    private static IReadOnlyList<CommandStep> TwoPicks(string command, double firstX, double firstY, double secondX, double secondY)
+    {
+        IReadOnlyList<CommandStep> steps =
+        [
+            new TokenStep(command),
+            new PointStep(firstX, firstY, SnapOverride: false),    // first object (an object pick: snaps do not apply)
+            new PointStep(secondX, secondY, SnapOverride: false),  // second object; the command then ends by itself
+        ];
+
+        CommandVocabulary.Validate(steps);
+        return steps;
+    }
+
+    private static IReadOnlyList<CommandStep> WholePolyline(string command, long polylineHandle)
+    {
+        IReadOnlyList<CommandStep> steps = [new TokenStep(command), new TokenStep("_Polyline"), new ObjectStep(polylineHandle)];
+
+        CommandVocabulary.Validate(steps);
+        return steps;
+    }
 }
 
 /// <summary>
@@ -140,6 +184,27 @@ public static class ChangeRules
 
     /// <summary>A rule that holds when <paramref name="handle"/> was erased or modified.</summary>
     public static Func<ChangeSet, bool> TargetChanged(long handle) => set => Changed(set, handle);
+
+    /// <summary>
+    /// The rule for a fillet or chamfer of two entities (or two segments of one: <paramref name="first"/> equal to <paramref name="second"/>).
+    /// With trim on, BOTH must have been changed (a wrong object picked next to the right one fails this). With trim off the two keep
+    /// their shape and only the new arc or line is added, so something must have been created. <paramref name="expectNewPiece"/> says
+    /// the corner is not sharp and the entities are not polylines (a polyline absorbs the new piece), so a new entity must exist.
+    /// </summary>
+    public static Func<ChangeSet, bool> CornerEdit(long first, long second, bool trim, bool expectNewPiece) => set =>
+    {
+        if (!trim)
+        {
+            return set.Created.Count > 0;
+        }
+
+        if (expectNewPiece && set.Created.Count == 0)
+        {
+            return false;
+        }
+
+        return Changed(set, first) && Changed(set, second);
+    };
 }
 
 /// <summary>
