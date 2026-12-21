@@ -622,13 +622,33 @@ public static class ToolCatalog
         "The result's 'status' is 'done', 'cancelled' (Esc), 'timeout', 'busy' (AutoCAD could not start TRIM) or 'failed'. " +
         "Native TRIM is NOT all-or-nothing: cuts made before an Esc or a timeout STAY. The result always lists 'erased', 'created' and 'modified' " +
         "handles (a circle cut into an arc: the circle is erased and an arc is created; the end of a line trimmed off: the line is modified and keeps its handle). " +
-        "Never tell the user that nothing changed unless all three lists are empty, and use these handles from now on instead of the old ones.",
+        "Never tell the user that nothing changed unless all three lists are empty, and use these handles from now on instead of the old ones. " +
+        "OTHER COMMANDS: 'command' (default 'trim') makes the user drive a different AutoCAD command by clicking, with the same result shape. " +
+        "'extend': they click each object near the end that should grow ('boundaryHandles' optional, as for trim). " +
+        "'fillet' / 'chamfer': they click the first object, then the second, each on the part to KEEP; you must give 'radius' (fillet) or 'distance1' (chamfer, 'distance2' optional) because they cannot type it; " +
+        "for a chamfer the first click gets distance1 and the second distance2. One corner per call. " +
+        "'fillet_polyline' / 'chamfer_polyline': they click ONE polyline and EVERY corner is rounded or chamfered (radius / distances must be above 0). " +
+        "'break': they click the object where the gap should start (that click picks the object and is the first break point), then click where it should end; on a circle or a closed polyline the part removed runs from the first click forward (counter-clockwise on a circle). " +
+        "To split an open object at one point, use pick_from_drawing (mode 'entity') and then break_entity with only firstPoint. " +
+        "Positions are only as exact as the user's clicks: read the described pieces in the result before you state coordinates. " +
+        "PREFER the scripted tools (trim_entity, extend_entity, fillet_entities, fillet_polyline, chamfer_entities, chamfer_polyline, break_entity) whenever you can identify the entities and the points from the drawing: they need no clicks. " +
+        "Use this tool when the user says to do it by clicking, says \"this corner\", \"here\", \"that one\" and you cannot tell which, or wants to choose the parts themselves. " +
+        "A radius or distance that is too large, or objects that cannot meet, usually leave all three lists empty (AutoCAD may also ask the user again, and Esc then gives status 'cancelled'): tell the user and suggest a smaller value.",
         new()
         {
+            ["command"] = Json(new
+            {
+                type = "string",
+                @enum = new[] { "trim", "extend", "fillet", "fillet_polyline", "chamfer", "chamfer_polyline", "break" },
+                description = "Optional, default 'trim'. Which AutoCAD command the user drives by clicking.",
+            }),
+            ["radius"] = Number("Required for 'fillet' and 'fillet_polyline' (the user cannot type it): the fillet radius in drawing units, 0 or more (above 0 for fillet_polyline). Not allowed for other commands."),
+            ["distance1"] = Number("Required for 'chamfer' and 'chamfer_polyline': the chamfer distance along the FIRST clicked object, in drawing units (above 0 for chamfer_polyline). Not allowed for other commands."),
+            ["distance2"] = Number("Optional, 'chamfer' and 'chamfer_polyline' only: the distance along the SECOND clicked object. Omit to use distance1."),
             ["prompt"] = Json(new
             {
                 type = "string",
-                description = "Optional. A short instruction shown on AutoCAD's command line before TRIM starts, e.g. \"Click the parts of the circle to remove\".",
+                description = "Optional. A short instruction shown on AutoCAD's command line before the command starts, e.g. \"Click the parts of the circle to remove\".",
             }),
             ["boundaryHandles"] = Json(new
             {
@@ -636,7 +656,7 @@ public static class ToolCatalog
                 items = new { type = "string" },
                 minItems = 1,
                 maxItems = 200,
-                description = "Optional. Handles of the cutting-edge curves. Omit to use every visible curve.",
+                description = "Optional, 'trim' and 'extend' only. Handles of the cutting-edge (trim) or boundary (extend) curves. Omit to use every visible curve.",
             }),
             ["timeoutSeconds"] = Json(new
             {

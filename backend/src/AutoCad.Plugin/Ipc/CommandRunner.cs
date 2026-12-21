@@ -251,12 +251,16 @@ public static class CommandRunner
     /// The last message AutoCAD wrote on its command line (the LASTPROMPT variable), as a sentence for an error: it names the prompt a
     /// script went wrong at ("Specify first break point:", "Invalid point."). Empty if AutoCAD will not say.
     /// </summary>
-    private static string LastMessage()
+    internal static string LastMessage()
     {
         try
         {
             var text = Convert.ToString(Application.GetSystemVariable("LASTPROMPT"))?.Trim();
-            return string.IsNullOrEmpty(text) ? "" : $" AutoCAD's last command-line message was: \"{(text.Length > 200 ? text[..200] : text)}\".";
+
+            // A bare "Command:" only says AutoCAD is idle again, which tells the reader nothing.
+            return string.IsNullOrEmpty(text) || text.Equals("Command:", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : $" AutoCAD's last command-line message was: \"{(text.Length > 200 ? text[..200] : text)}\".";
         }
         catch (Exception)
         {
@@ -270,7 +274,7 @@ public static class CommandRunner
     private static string Sentence(string text) => text.EndsWith('.') || text.EndsWith('!') || text.EndsWith('?') ? text : text + ".";
 
     /// <summary>True while <paramref name="commandName"/> is running. CMDNAMES lists every active command, nested ones included.</summary>
-    private static bool IsActive(Document doc, string commandName)
+    internal static bool IsActive(Document doc, string commandName)
     {
         if (doc.CommandInProgress.Contains(commandName, StringComparison.OrdinalIgnoreCase))
         {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Shared.Commands;
 using Shared.Geometry;
 using Shared.Tools;
 
@@ -45,9 +46,17 @@ public static partial class ToolDispatcher
         const string tool = "trim_interactive";
         var parsed = ParseArgs<TrimInteractiveArgs>(args, tool);
 
+        // Which command the user drives; omitted means TRIM, as it always did.
+        var command = string.IsNullOrWhiteSpace(parsed.Command) ? InteractiveCommands.Trim : parsed.Command.Trim().ToLowerInvariant();
+        if (!InteractiveCommands.IsKnown(command))
+        {
+            throw new InvalidOperationException(
+                $"{tool}: 'command' must be one of {string.Join(", ", InteractiveCommands.Names)} (got '{parsed.Command}').");
+        }
+
         // The message shown on AutoCAD's command line: one line, and a sensible default when Claude gives none.
         var prompt = string.IsNullOrWhiteSpace(parsed.Prompt)
-            ? "Click each part to remove."
+            ? InteractiveCommands.DefaultPrompt(command)
             : Regex.Replace(parsed.Prompt, @"\s+", " ").Trim();
         if (prompt.Length > MaxPickPromptLength)
         {
@@ -60,19 +69,60 @@ public static partial class ToolDispatcher
         List<string>? boundaries = null;
         if (parsed.BoundaryHandles is not null)
         {
+            if (command is not (InteractiveCommands.Trim or InteractiveCommands.Extend))
+            {
+                throw new InvalidOperationException(
+                    $"{tool}: 'boundaryHandles' only applies to the commands 'trim' and 'extend' (this is '{command}'). Leave it out.");
+            }
+
             if (parsed.BoundaryHandles.Length == 0)
             {
                 throw new InvalidOperationException(
-                    $"{tool}: 'boundaryHandles' is empty. List at least one boundary handle, or omit it to trim against every visible curve.");
+                    $"{tool}: 'boundaryHandles' is empty. List at least one boundary handle, or omit it to " +
+                    (command == InteractiveCommands.Trim ? "trim against every visible curve." : "use every visible curve."));
             }
 
             boundaries = RequireHandles(parsed.BoundaryHandles, tool, "boundaryHandles");
         }
 
+        // The numbers a fillet or chamfer needs. The user cannot type them, so they are required (a fillet that silently used
+        // whatever radius was last set would be wrong), and they are refused where they do not apply instead of being ignored.
+        double? radius = null;
+        double? distance1 = null;
+        double? distance2 = null;
+
+        if (command is InteractiveCommands.Fillet or InteractiveCommands.FilletPolyline)
+        {
+            radius = RequireNonNegative(tool, "radius", parsed.Radius, "the user cannot type it, so give the radius to round with");
+            if (command == InteractiveCommands.FilletPolyline && radius <= 0)
+            {
+                throw new InvalidOperationException($"{tool}: 'radius' must be greater than 0 to round the corners of a polyline.");
+            }
+        }
+        else if (parsed.Radius is not null)
+        {
+            throw new InvalidOperationException($"{tool}: 'radius' only applies to the commands 'fillet' and 'fillet_polyline' (this is '{command}'). Leave it out.");
+        }
+
+        if (command is InteractiveCommands.Chamfer or InteractiveCommands.ChamferPolyline)
+        {
+            distance1 = RequireNonNegative(tool, "distance1", parsed.Distance1, "the user cannot type it, so give the first chamfer distance");
+            distance2 = parsed.Distance2 is null ? distance1 : RequireNonNegative(tool, "distance2", parsed.Distance2, "omit it to use distance1");
+            if (command == InteractiveCommands.ChamferPolyline && (distance1 <= 0 || distance2 <= 0))
+            {
+                throw new InvalidOperationException(
+                    $"{tool}: 'distance1' and 'distance2' must both be greater than 0 to chamfer the corners of a polyline (got {distance1} and {distance2}).");
+            }
+        }
+        else if (parsed.Distance1 is not null || parsed.Distance2 is not null)
+        {
+            throw new InvalidOperationException($"{tool}: 'distance1' and 'distance2' only apply to the commands 'chamfer' and 'chamfer_polyline' (this is '{command}'). Leave them out.");
+        }
+
         // Out of range is clamped, not refused: the intent (give the user a while) is clear.
         var seconds = Math.Clamp(parsed.TimeoutSeconds ?? DefaultTrimTimeoutSeconds, MinTrimTimeoutSeconds, MaxTrimTimeoutSeconds);
 
-        return new TrimPlan(prompt, boundaries, TimeSpan.FromSeconds(seconds));
+        return new TrimPlan(prompt, boundaries, TimeSpan.FromSeconds(seconds), command, radius, distance1, distance2);
     }
 
     /// <summary>Validates a pick_from_drawing request. Touches no AutoCAD types, so it is safe to run on any thread.</summary>

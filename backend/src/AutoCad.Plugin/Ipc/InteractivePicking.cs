@@ -39,20 +39,36 @@ public sealed record PickPlan(string Mode, string Prompt, TimeSpan Timeout, IRea
         $"No click was received within {waited.TotalSeconds:0} seconds, so the pick was cancelled. Ask the user whether to try again."));
 }
 
-/// <summary>A validated trim_interactive request: start AutoCAD's own TRIM and let the user click.</summary>
-/// <param name="Prompt">Single-line message written to AutoCAD's command line before TRIM starts.</param>
-/// <param name="BoundaryHandles">The cutting edges; null = every visible curve.</param>
+/// <summary>
+/// A validated trim_interactive request: start one of AutoCAD's own commands (TRIM by default; extend, fillet, chamfer or break
+/// through <paramref name="Command"/>) and let the user click.
+/// </summary>
+/// <param name="Prompt">Single-line message written to AutoCAD's command line before the command starts.</param>
+/// <param name="BoundaryHandles">The cutting edges (trim) or boundary edges (extend); null = every visible curve.</param>
 /// <param name="Timeout">How long the session may stay open.</param>
-public sealed record TrimPlan(string Prompt, IReadOnlyList<string>? BoundaryHandles, TimeSpan Timeout) : IInteractivePlan
+/// <param name="Command">One of <c>InteractiveCommands.Names</c>; "trim" keeps the original, verified code path.</param>
+/// <param name="Radius">fillet / fillet_polyline: the radius to set for the user.</param>
+/// <param name="Distance1">chamfer / chamfer_polyline: the first distance.</param>
+/// <param name="Distance2">chamfer / chamfer_polyline: the second distance (already defaulted to the first).</param>
+public sealed record TrimPlan(
+    string Prompt,
+    IReadOnlyList<string>? BoundaryHandles,
+    TimeSpan Timeout,
+    string Command = "trim",
+    double? Radius = null,
+    double? Distance1 = null,
+    double? Distance2 = null) : IInteractivePlan
 {
     public ToolCallResponse Refused(string status, string message) =>
         ToolCallResponse.Ok(TrimInteractiveResult.Empty(status, message));
 
     public ToolCallResponse TimedOut(object? lateResult, TimeSpan waited)
     {
-        var message =
-            $"The trim session was still open after {waited.TotalSeconds:0} seconds, so it was cancelled. " +
-            "Cuts made before that stay: read the erased, created and modified lists.";
+        var message = Command == "trim"
+            ? $"The trim session was still open after {waited.TotalSeconds:0} seconds, so it was cancelled. " +
+              "Cuts made before that stay: read the erased, created and modified lists."
+            : $"The {Shared.Commands.InteractiveCommands.AutoCadName(Command)} session was still open after {waited.TotalSeconds:0} seconds, so it was cancelled. " +
+              "Changes made before that stay: read the erased, created and modified lists.";
 
         // Keep what the host reported when it was cancelled (the real change lists); only the status and message change.
         return ToolCallResponse.Ok(lateResult is TrimInteractiveResult late

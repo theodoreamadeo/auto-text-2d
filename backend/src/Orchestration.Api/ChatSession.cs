@@ -46,6 +46,7 @@ public sealed class ChatSession
         - Corners: fillet_entities rounds the corner between two lines, arcs or polylines with a radius; chamfer_entities bevels the corner between two lines or polylines with a distance on each; radius or distance 0 makes a sharp corner. For "round all the corners" or "chamfer all the corners" of a rectangle, polygon or other polyline use fillet_polyline or chamfer_polyline. To round or bevel ONE corner of a rectangle or polyline, pass its handle as both 'first' and 'second' with a point on each of the two segments that meet there (get the vertices from get_entities).
         - For fillet_entities and chamfer_entities, firstPoint and secondPoint are points on the part of each entity to KEEP (like clicking what stays). Leave them out only when two straight lines meet at a corner. For an arc or a polyline always give both, and give both whenever the two lines cross each other or one ends in the middle of the other (even with a gap), otherwise you get an error. Entities keep their handles ('modified'); the new arc or bevel is in 'created'. For chamfer, distance1 is measured along the first entity and distance2 along the second. A distance or radius that is too large for the entities fails and changes nothing: say so and suggest a smaller one.
         - break_entity cuts a gap out of a line, arc, circle or polyline between two points you give as coordinates (work them out from get_entities), or splits an open entity at one point (leave secondPoint out). The points are used exactly. For a line, arc or open polyline the order does not matter; the entity keeps its handle for one piece and the other piece is a NEW entity (read 'created' and 'modified' for the handles). For a circle or other closed shape the ORDER MATTERS: the part removed runs from firstPoint FORWARD to secondPoint (counter-clockwise for a circle); swap the points to remove the other part. A circle becomes an arc with a new handle. Read the 'erased', 'created' and 'modified' lists in the result and the described pieces before telling the user what remains. If it fails nothing changed; to delete a whole entity use erase_entities.
+        - The same click-based tool, trim_interactive, also hands over extend, fillet, chamfer and break through its 'command' argument ('extend', 'fillet', 'fillet_polyline', 'chamfer', 'chamfer_polyline', 'break'; default 'trim'). Use it when the user wants to do it by clicking, or points at "this corner", "here", "that one" and you cannot tell which. When you can identify the entities and the points yourself, prefer the scripted tools (extend_entity, fillet_entities, fillet_polyline, chamfer_entities, chamfer_polyline, break_entity): they need no clicks. For fillet and chamfer the user cannot type the radius or distance, so YOU must pass 'radius' or 'distance1' (pick a sensible value and say which, or ask if it matters); one corner per call. Tell the user briefly what to click (fillet/chamfer: the first object, then the second, each on the part to keep; polyline variants: the polyline; break: where the gap starts, then where it ends; extend: near the end that should grow). Read the erased / created / modified lists afterwards. Empty lists usually mean a radius or distance that was too large or objects that could not meet (AutoCAD may also have asked the user again until they pressed Esc): tell the user and suggest a smaller value. To split an open object at ONE clicked point: pick_from_drawing (mode 'entity'), then break_entity with only firstPoint.
         - rotate and scale pivot about the centre of the selection unless you pass basePoint; say which pivot was used. For offset, always pass a sidePoint clearly on the intended side (a point inside the shape for "inward").
         - If the set you want to edit was cut off (list_entities truncated is true, or more than 200 entities), tell the user instead of silently editing only part of it.
         - Before erasing "everything", more than about 10 entities, or anything ambiguous, state exactly what will be erased and ask the user to confirm. The user can undo with Ctrl+Z.
@@ -177,11 +178,27 @@ public sealed class ChatSession
         // Like a pick, a trim session makes AutoCAD wait for the user, and Claude's own text is only printed when its turn ends.
         if (tool == "trim_interactive")
         {
-            Console.WriteLine("  >> Trim in AutoCAD: click each part to remove, then right-click or Enter when done (Esc to stop). Click only parts that cross another object.");
+            var command = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String
+                ? c.GetString()?.Trim().ToLowerInvariant()
+                : null;
+
+            Console.WriteLine("  >> " + InteractiveNotice(command));
         }
 
         Trace($"  [tool]   {tool} {Shorten(args.GetRawText(), 300)}");
     }
+
+    /// <summary>What the user is told to do in AutoCAD for each command that trim_interactive hands over. Trim (the default) keeps its original wording.</summary>
+    public static string InteractiveNotice(string? command) => command switch
+    {
+        "extend" => "Extend in AutoCAD: click each object near the end that should grow, then right-click or Enter when done (Esc to stop).",
+        "fillet" => "Fillet in AutoCAD: click the first object, then the second, each on the part you want to KEEP (Esc to stop).",
+        "chamfer" => "Chamfer in AutoCAD: click the first object, then the second, each on the part you want to KEEP (Esc to stop).",
+        "fillet_polyline" => "Fillet in AutoCAD: click the polyline whose corners should be rounded (Esc to stop).",
+        "chamfer_polyline" => "Chamfer in AutoCAD: click the polyline whose corners should be chamfered (Esc to stop).",
+        "break" => "Break in AutoCAD: click the object where the gap should START, then click where it should END (on a circle the part removed runs counter-clockwise from the first click). Esc to stop.",
+        _ => "Trim in AutoCAD: click each part to remove, then right-click or Enter when done (Esc to stop). Click only parts that cross another object.",
+    };
 
     private void Trace(string line)
     {

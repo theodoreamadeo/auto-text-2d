@@ -76,7 +76,9 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
                     Complete(plan switch
                     {
                         PickPlan pick => Prompt(doc, pick),
-                        TrimPlan trim => await RunTrimAsync(doc, trim),
+                        // trim (the default) keeps its original, verified code path; the other commands share the new hand-off.
+                        TrimPlan { Command: "trim" } trim => await RunTrimAsync(doc, trim),
+                        TrimPlan other => await NativeHandoff.RunAsync(doc, other),
                         TrimEntityPlan scripted => await ScriptedTrim.RunAsync(doc, scripted),
                         ExtendEntityPlan extend => await ScriptedExtend.RunAsync(doc, extend),
                         FilletEntitiesPlan fillet => await ScriptedCorner.RunFilletAsync(doc, fillet),
@@ -181,7 +183,8 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
     }
 
     /// <summary>Turns the tracker's findings into the tool result, with short descriptions of up to 20 entities.</summary>
-    private static TrimInteractiveResult DescribeTrim(Database db, ChangeTracker tracker, string status, string? message)
+    internal static TrimInteractiveResult DescribeTrim(
+        Database db, ChangeTracker tracker, string status, string? message, string nothingChangedMessage = "TRIM ended without changing anything.")
     {
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         var changes = tracker.Complete(tr);
@@ -206,7 +209,7 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
         // An honest empty result: TRIM ran (or was stopped) and changed nothing.
         if (message is null && set.IsEmpty)
         {
-            message = "TRIM ended without changing anything.";
+            message = nothingChangedMessage;
         }
 
         return new TrimInteractiveResult(
@@ -219,7 +222,7 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
             set.Created.Count + set.Modified.Count > MaxDescribed);
     }
 
-    private static ObjectId[] ResolveBoundaryIds(Database db, IReadOnlyList<string> handles)
+    internal static ObjectId[] ResolveBoundaryIds(Database db, IReadOnlyList<string> handles)
     {
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         try
