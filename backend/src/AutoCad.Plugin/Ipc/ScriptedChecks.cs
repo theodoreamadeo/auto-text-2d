@@ -1,4 +1,5 @@
 using Autodesk.AutoCAD.DatabaseServices;
+using AutoCad.Plugin.Tools;
 
 namespace AutoCad.Plugin.Ipc;
 
@@ -11,9 +12,7 @@ internal static class ScriptedChecks
         var layer = (LayerTableRecord)tr.GetObject(entity.LayerId, OpenMode.ForRead);
         if (layer.IsLocked)
         {
-            throw new InvalidOperationException(
-                $"{tool}: entity {entity.Handle} is on locked layer '{layer.Name}'. Nothing was changed. " +
-                "Ask the user to unlock the layer in AutoCAD (layers are never unlocked automatically).");
+            throw new InvalidOperationException($"{tool}: entity {entity.Handle} is on locked layer '{layer.Name}'. {ModifyTools.UnlockAdvice}");
         }
     }
 

@@ -20,6 +20,7 @@ public static class ToolCatalog
         RectangleTool(),
         PolygonTool(),
         SplineTool(),
+        HatchTool(),
         TextTool(),
         DimensionTool(),
         LeaderTool(),
@@ -37,6 +38,9 @@ public static class ToolCatalog
         ChamferEntitiesTool(),
         ChamferPolylineTool(),
         BreakEntityTool(),
+        SetLayerTool(),
+        MoveToLayerTool(),
+        DeleteLayerTool(),
         PickFromDrawingTool(),
         GetSelectionTool(),
         TrimInteractiveTool(),
@@ -223,6 +227,46 @@ public static class ToolCatalog
             }),
         },
         "points");
+
+    private static ToolUnion HatchTool() => Define(
+        "create_hatch",
+        "Fill an area with a solid colour or a hatch pattern, like AutoCAD's HATCH. Say WHAT to fill in one of two ways. " +
+        "(1) 'handles': closed shapes given by handle: a circle, an ellipse, a closed polyline (a rectangle or polygon is one) or a closed spline. " +
+        "Give the OUTER shape first; a later shape that lies inside it becomes a hole (a ring is the outer circle then the inner circle). " +
+        "Lines, arcs and open polylines cannot be given this way. " +
+        "(2) 'pointInside': one point [x, y] inside the area, like clicking inside a room: AutoCAD finds the closed area around the point, even when it is " +
+        "made of separate lines and arcs (a rectangle of four lines, a room with a column, which is left unfilled). Choose a point clearly inside, not on a line. " +
+        "If there is a gap in the walls, or the point is outside, it is refused with a reason. Closed ellipses and splines are not found this way (use 'handles'). " +
+        "Never give both. To fill where the user points, call pick_from_drawing (mode point) first and pass its point as 'pointInside'. " +
+        "'pattern' is SOLID by default (a plain fill in the 'color' you pass, otherwise the layer's colour), or a pattern name: ANSI31 diagonal lines, " +
+        "ANSI37 crosshatch, ANSI32 steel, LINE, NET, DOTS, EARTH, GRASS, BRICK, HONEY, CROSS, STEEL, ZIGZAG, GRAVEL; a name this AutoCAD does not have is refused. " +
+        "'scale' multiplies the pattern's spacing. The ANSI line patterns are 3.175 apart at scale 1 in a METRIC drawing but only 0.125 apart in an IMPERIAL one " +
+        "(get_drawing_info reports which as 'measurement'), so the same scale is about 25 times denser in an imperial drawing. " +
+        "The best choice is to OMIT 'scale': one is then chosen from the shape's size, putting the lines about 3 percent of its smaller side apart, and the result tells you what was used. " +
+        "If you set it yourself, work it out from the spacing: scale = 0.03 x the shape's smaller dimension / the spacing at scale 1. " +
+        "A scale far too small is refused as too dense, and one too large for the shape (no lines fit) is refused too; the result reports lineCount. 'angleDeg' rotates the pattern. " +
+        "The fill is sent behind the other geometry, so lines and text inside a filled shape stay visible. " +
+        "The hatch is NOT linked to its shapes: if they are moved or changed later the hatch stays behind. To change the pattern or scale, erase the hatch and create a new one. " +
+        "It can be moved, copied, rotated, scaled, mirrored and erased with transform_entities and erase_entities.",
+        new()
+        {
+            ["handles"] = Json(new
+            {
+                type = "array",
+                minItems = 1,
+                maxItems = 20,
+                items = new { type = "string" },
+                description = "Handles (hexadecimal text) of the closed shapes to fill: the outer shape first, then any shapes inside it, which become holes. Give this OR pointInside.",
+            }),
+            ["pointInside"] = Point("A point [x, y] inside the area to fill, in drawing units (world coordinates). AutoCAD finds the closed area around it. Give this OR handles.", allow3d: false),
+            ["pattern"] = Json(new
+            {
+                type = "string",
+                description = "Optional. SOLID (default) or a pattern name such as ANSI31, ANSI37, EARTH, BRICK, HONEY, DOTS.",
+            }),
+            ["scale"] = Number("Optional. Pattern spacing multiplier, greater than 0. Ignored for SOLID. Omit it to have one chosen from the shape's size (recommended)."),
+            ["angleDeg"] = Number("Optional. Pattern rotation in degrees counter-clockwise (default 0). Ignored for SOLID."),
+        });
 
     private static ToolUnion TextTool() => Define(
         "create_text",
@@ -413,6 +457,7 @@ public static class ToolCatalog
         "It also gives the current text style and the current dimension style: dimensionStyle.nominalTextHeight is how tall the text of a " +
         "new dimension will come out (compare it with the drawing's size before you dimension), and fixedTextStyleHeight or annotative " +
         "say when that number may not be honoured. " +
+        "'measurement' is \"metric\" or \"imperial\": which hatch pattern file the drawing uses, so how dense a hatch pattern is at a given scale. " +
         "Call this to learn the drawing's units before interpreting sizes like 'mm' or 'inches', or to answer 'what's in the drawing?'.",
         new());
 
@@ -422,7 +467,7 @@ public static class ToolCatalog
         "erase_entities",
         "Permanently delete existing entities by handle. Look the entities up first (list_entities / get_entities) and use " +
         "those handles; never guess them. Every handle is checked before anything is erased, so one bad handle erases nothing. " +
-        "Entities on a locked layer cannot be erased (the user must unlock the layer in AutoCAD). The user can undo with Ctrl+Z. " +
+        "Entities on a locked layer cannot be erased (if the user agrees, unlock the layer with set_layer first). The user can undo with Ctrl+Z. " +
         "Before erasing 'everything', more than about 10 entities, or anything ambiguous, tell the user exactly what will be erased and confirm first.",
         new()
         {
@@ -436,6 +481,83 @@ public static class ToolCatalog
             }),
         },
         "handles");
+
+    // ------------------------------------------------------------------ layer tools
+
+    private static ToolUnion SetLayerTool() => DefinePlain(
+        "set_layer",
+        "Change layers: make one, show or hide it, freeze or thaw it, lock or unlock it, recolour it, rename it, or make it the current layer " +
+        "(the one new objects are drawn on). Pass 'names' (1 to 50 layers) and any of the settings; the same settings are applied to every name, " +
+        "so 'turn off WALLS, DOORS and WINDOWS' is one call. Look the names up first with get_drawing_info: a layer that does not exist is refused " +
+        "(with similar names) unless you pass create true, so a typo cannot make a stray layer. " +
+        "'on' false hides a layer (its objects stay); 'frozen' true also hides it and skips it when regenerating; 'locked' true keeps the objects visible " +
+        "but refuses every edit to them. 'current' true makes one layer current: it must not be frozen (pass frozen false in the same call to thaw it first), " +
+        "and the current layer cannot be frozen. 'newName' renames one layer (layer 0 cannot be renamed). 'color' is an AutoCAD color index 1 to 255. " +
+        "A locked layer is the usual reason an edit is refused: unlock it ONLY when the user asks or agrees, say that you did, and offer to lock it again afterwards. " +
+        "Layers of attached drawings (names with a vertical bar) cannot be changed. The result lists each layer as it is now. The user can undo with Ctrl+Z.",
+        new()
+        {
+            ["names"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 50,
+                description = "Layer names to change, 1 to 50. The same settings are applied to each.",
+            }),
+            ["create"] = Json(new
+            {
+                type = "boolean",
+                description = "Optional. true = make any layer in 'names' that does not exist yet. Default false: a missing layer is refused.",
+            }),
+            ["color"] = Json(new
+            {
+                type = "integer",
+                minimum = 1,
+                maximum = 255,
+                description = "Optional. AutoCAD color index: 1 red, 2 yellow, 3 green, 4 cyan, 5 blue, 6 magenta, 7 white/black.",
+            }),
+            ["on"] = Json(new { type = "boolean", description = "Optional. true = visible, false = turned off (hidden)." }),
+            ["frozen"] = Json(new { type = "boolean", description = "Optional. true = frozen (hidden), false = thawed. The current layer cannot be frozen." }),
+            ["locked"] = Json(new { type = "boolean", description = "Optional. true = locked (objects cannot be edited), false = unlocked." }),
+            ["current"] = Json(new { type = "boolean", description = "Optional. Only true is allowed: make this the current layer. One layer per call; it must not be frozen." }),
+            ["newName"] = Json(new { type = "string", description = "Optional. Rename the layer to this. One layer per call; cannot contain < > / \\ \" : ; ? * | , = or `." }),
+        },
+        "names");
+
+    private static ToolUnion MoveToLayerTool() => DefinePlain(
+        "move_to_layer",
+        "Move existing entities onto another layer, by handle. Look the entities up first (list_entities / get_entities) and use those handles; " +
+        "never guess them. The target layer is created if it does not exist, like the layer argument of the create tools. " +
+        "Handles do not change. If any entity that would move sits on a locked layer, nothing moves and every such entity is named: " +
+        "unlock that layer with set_layer only if the user agrees. Entities already on the layer are left alone and counted. " +
+        "If the target layer is off or frozen, the result says the moved objects are now hidden. The user can undo with Ctrl+Z.",
+        new()
+        {
+            ["handles"] = Json(new
+            {
+                type = "array",
+                items = new { type = "string" },
+                minItems = 1,
+                maxItems = 200,
+                description = "Entity handles (hexadecimal text, e.g. \"2DE\") to move. 1 to 200 per call.",
+            }),
+            ["layer"] = Json(new { type = "string", description = "The layer to move them to, e.g. \"WALLS\". Created if it does not exist." }),
+        },
+        "handles",
+        "layer");
+
+    private static ToolUnion DeleteLayerTool() => DefinePlain(
+        "delete_layer",
+        "Delete one layer. It must be EMPTY: a layer with objects on it, the current layer, layer 0, Defpoints, a layer used by a block definition " +
+        "or layout, and a layer of an attached drawing are all refused with the reason, and nothing is changed. It never erases objects to make room: " +
+        "to delete a layer that has objects, first move them (move_to_layer) or, if the user says so, erase them (erase_entities). " +
+        "The user can undo with Ctrl+Z.",
+        new()
+        {
+            ["name"] = Json(new { type = "string", description = "The layer to delete, as listed by get_drawing_info." }),
+        },
+        "name");
 
     private static ToolUnion TransformEntitiesTool() => DefinePlain(
         "transform_entities",

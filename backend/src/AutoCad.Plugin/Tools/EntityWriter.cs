@@ -92,7 +92,7 @@ public static class EntityWriter
         tr.AddNewlyCreatedDBObject(entity, true);
     }
 
-    private static string? NormalizeLayerName(string? layer)
+    internal static string? NormalizeLayerName(string? layer)
     {
         if (string.IsNullOrWhiteSpace(layer))
         {
@@ -122,7 +122,7 @@ public static class EntityWriter
         }
     }
 
-    private static void EnsureLayerExists(Transaction tr, Database db, string name)
+    internal static void EnsureLayerExists(Transaction tr, Database db, string name)
     {
         var layerTable = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
         if (layerTable.Has(name))

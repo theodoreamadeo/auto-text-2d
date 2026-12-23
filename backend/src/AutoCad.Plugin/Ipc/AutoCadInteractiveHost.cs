@@ -86,6 +86,7 @@ public sealed class AutoCadInteractiveHost : IInteractiveHost
                         ChamferEntitiesPlan chamfer => await ScriptedCorner.RunChamferAsync(doc, chamfer),
                         ChamferPolylinePlan chamferAll => await ScriptedCorner.RunChamferPolylineAsync(doc, chamferAll),
                         BreakEntityPlan breakPlan => await ScriptedBreak.RunAsync(doc, breakPlan),
+                        HatchByPointPlan byPoint => HatchByPoint.Run(doc, byPoint),
                         _ => throw new InvalidOperationException($"Unknown interactive plan '{plan.GetType().Name}'."),
                     });
                 }

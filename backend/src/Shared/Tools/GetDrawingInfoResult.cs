@@ -36,6 +36,7 @@ public sealed record DimensionStyleInfo(
 /// <param name="ScanComplete">False when the scan hit its time budget, so counts/extents are partial.</param>
 /// <param name="CurrentTextStyle">The text style new text uses when none is named.</param>
 /// <param name="DimensionStyle">The current dimension style, which new dimensions use; omitted if AutoCAD would not say.</param>
+/// <param name="Measurement">"metric" or "imperial": which hatch pattern file the drawing uses (ANSI31 lines are 3.175 apart at scale 1 in a metric drawing, 0.125 in an imperial one). Omitted if AutoCAD would not say.</param>
 public sealed record GetDrawingInfoResult(
     string FileName,
     string Units,
@@ -47,4 +48,5 @@ public sealed record GetDrawingInfoResult(
     bool LayersTruncated,
     bool ScanComplete,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CurrentTextStyle = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DimensionStyleInfo? DimensionStyle = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DimensionStyleInfo? DimensionStyle = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Measurement = null);

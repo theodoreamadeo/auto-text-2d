@@ -92,6 +92,24 @@ public sealed class AutoCadToolExecutor
     /// </summary>
     private ToolCallResponse Finish(PendingCall call, ToolCallRequest request)
     {
+        // create_hatch with a point: nothing was touched, and finding the area needs command context too.
+        if (call.Error is HatchByPointRequiredException)
+        {
+            if (_interactiveHost is null)
+            {
+                return ToolCallResponse.Fail("create_hatch: filling the area around a point is not available in this build of the plugin.");
+            }
+
+            try
+            {
+                return RunInteractive(ToolDispatcher.PrepareHatchByPoint(request.Args));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ToolCallResponse.Fail(ex.Message);
+            }
+        }
+
         if (call.Error is not NativeTrimRequiredException)
         {
             return call.ToResponse();

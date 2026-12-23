@@ -285,6 +285,22 @@ public static class EntityDescriber
 
                 break;
 
+            case Hatch hatch:
+                // Every read is guarded on its own. A hatch is not linked to its boundary, whatever it was made from.
+                PutSafe("pattern", () => hatch.PatternName);
+                PutSafe("solid", () => hatch.IsSolidFill);
+                PutSafe("scale", () => hatch.IsSolidFill ? null : Num.R(hatch.PatternScale));
+                PutSafe("angleDeg", () => hatch.IsSolidFill ? null : Num.R(AngleDeg(hatch.PatternAngle)));
+                PutSafe("area", () => Num.R(hatch.Area));
+                PutSafe("loopCount", () => hatch.NumberOfLoops);
+                PutSafe("associative", () => hatch.Associative);
+                if (detailed)
+                {
+                    PutSafe("lineCount", () => hatch.IsSolidFill ? null : hatch.NumberOfHatchLines);
+                }
+
+                break;
+
             case MLeader leader:
                 // The note, where it sits, and the point the arrowhead touches. Every read is guarded on its own.
                 PutSafe("contents", () =>

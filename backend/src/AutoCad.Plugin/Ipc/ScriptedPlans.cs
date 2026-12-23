@@ -1,3 +1,4 @@
+using AutoCad.Plugin.Tools;
 using Shared.Ipc;
 
 namespace AutoCad.Plugin.Ipc;
@@ -64,3 +65,12 @@ public sealed record BreakEntityPlan(string Handle, (double X, double Y) FirstPo
 public sealed record ExtendEntityPlan(
     string Handle, bool ExtendEnd, IReadOnlyList<string>? BoundaryHandles, TimeSpan Timeout)
     : ScriptedEditPlan("extend_entity", "EXTEND", Timeout);
+
+/// <summary>
+/// A validated create_hatch request that names a point instead of shapes: AutoCAD finds the closed area around the point (Editor.TraceBoundary,
+/// which needs command context) and the hatch is built from it. All-or-nothing like the other scripted edits, so "busy" and "timeout" are errors.
+/// </summary>
+/// <param name="Request">The request; its <c>PointInside</c> is set.</param>
+/// <param name="Timeout">How long to wait for AutoCAD to start and finish.</param>
+public sealed record HatchByPointPlan(CreateHatchRequest Request, TimeSpan Timeout)
+    : ScriptedEditPlan("create_hatch", "the area search", Timeout);

@@ -31,6 +31,11 @@ public sealed record TransformRequest(
 /// </summary>
 public static partial class ModifyTools
 {
+    /// <summary>What every refusal because of a locked layer tells the model to do. Layers are never unlocked automatically, only on request.</summary>
+    internal const string UnlockAdvice =
+        "Nothing was changed. If the user agrees, unlock the layer with set_layer (locked false) and try again, and offer to lock it again afterwards. " +
+        "Layers are never unlocked automatically.";
+
     public const int MaxHandles = 200;
     public const int MaxCount = 100;
     public const int MaxCopiesPerCall = 500;
@@ -401,9 +406,7 @@ public static partial class ModifyTools
 
         if (locked.Count > 0)
         {
-            throw new InvalidOperationException(
-                $"{tool}: {string.Join("; ", locked)}. Nothing was changed. Ask the user to unlock the layer in AutoCAD " +
-                "(layers are never unlocked automatically).");
+            throw new InvalidOperationException($"{tool}: {string.Join("; ", locked)}. {UnlockAdvice}");
         }
 
         if (upgrade)

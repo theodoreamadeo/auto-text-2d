@@ -52,9 +52,7 @@ public static class ScriptedTrim
         var layer = (LayerTableRecord)tr.GetObject(target.LayerId, OpenMode.ForRead);
         if (layer.IsLocked)
         {
-            throw new InvalidOperationException(
-                $"{Tool}: entity {target.Handle} is on locked layer '{layer.Name}'. Nothing was changed. " +
-                "Ask the user to unlock the layer in AutoCAD (layers are never unlocked automatically).");
+            throw new InvalidOperationException($"{Tool}: entity {target.Handle} is on locked layer '{layer.Name}'. {ModifyTools.UnlockAdvice}");
         }
 
         if (target is not Curve curve)

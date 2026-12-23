@@ -238,7 +238,21 @@ public static class QueryTools
             layersTruncated,
             scanComplete,
             CurrentTextStyleName(tr, db),
-            DescribeDimensionStyle(tr, db));
+            DescribeDimensionStyle(tr, db),
+            DescribeMeasurement(db));
+    }
+
+    /// <summary>"metric" or "imperial" (the drawing's MEASUREMENT setting, which picks the hatch pattern file), or null if AutoCAD will not say.</summary>
+    private static string? DescribeMeasurement(Database db)
+    {
+        try
+        {
+            return db.Measurement == MeasurementValue.English ? "imperial" : "metric";
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>The current text style's name, or null if AutoCAD will not say (the overview must not fail over this).</summary>

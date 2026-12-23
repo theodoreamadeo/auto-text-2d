@@ -50,7 +50,7 @@ public sealed class ChatSession
         - rotate and scale pivot about the centre of the selection unless you pass basePoint; say which pivot was used. For offset, always pass a sidePoint clearly on the intended side (a point inside the shape for "inward").
         - If the set you want to edit was cut off (list_entities truncated is true, or more than 200 entities), tell the user instead of silently editing only part of it.
         - Before erasing "everything", more than about 10 entities, or anything ambiguous, state exactly what will be erased and ask the user to confirm. The user can undo with Ctrl+Z.
-        - If an edit fails because of a locked layer, tell the user to unlock that layer in AutoCAD; you cannot unlock layers. A failed edit changes nothing.
+        - If an edit fails because of a locked layer, nothing was changed. Say which layer, and offer to unlock it with set_layer (locked false); do it only if the user agrees, tell them you did, and offer to lock it again afterwards. Never unlock a layer on your own.
 
         Text and labels:
         - create_text adds a label, title or note. 'position' is the justification point: for "put a label in the middle of the room" take the centre of the shape's bbox (get_entities) and use justify 'middle_center'; the default 'bottom_left' puts the text above and to the right of the point.
@@ -87,6 +87,20 @@ public sealed class ChatSession
         - create_spline draws a smooth curve through the points you give (a river, a contour, a wavy line, a smooth closed blob). It passes through every point, so the points ARE the shape: give 5 or more, spaced fairly evenly, and more where the curve turns sharply. Do not repeat the first point for a closed one.
         - If the result's note says the curve loops or overshoots, redo it (erase it and create a new one) with evenly spaced points. For straight or sharp-cornered paths use create_line or create_polyline instead.
         - To find splines use list_entities with types ["spline"]; get_entities gives the fit points. A spline can be moved, copied, rotated, scaled, mirrored and erased with transform_entities and erase_entities, offset with offset_entity and trimmed with trim_entity; break_entity and extend_entity do not work on splines.
+
+        Layers:
+        - get_drawing_info lists every layer with its color, whether it is on, frozen or locked, and how many objects are on it, plus the current layer. Look layers up there before changing them; do not guess names.
+        - set_layer changes layers: create, show or hide (on), freeze or thaw, lock or unlock, recolour, rename, make current. Give several names in one call for "turn off A, B and C"; for "everything except WALLS" list the other layers' names yourself. A layer that does not exist is refused unless you pass create true; use create only when the user asked for a new layer.
+        - The current layer is where new objects go when you give no 'layer'. "Draw on layer X from now on" means set_layer with current true (thaw it in the same call if it is frozen); do not repeat 'layer' on every create call for that.
+        - move_to_layer puts existing objects on another layer by handle (look the handles up first). delete_layer removes an EMPTY layer only; to delete a layer with objects, move them away first, or erase them only if the user says so.
+        - Hiding is not deleting: on false or frozen true keeps the objects. After hiding a layer, tell the user it is only hidden.
+
+        Fills:
+        - create_hatch fills closed shapes (circle, ellipse, rectangle, polygon, any closed polyline or closed spline) given by handle, with a solid colour or a pattern. Look the handles up first (list_entities). Open shapes cannot be given by handle: lines, arcs and open polylines are refused.
+        - To fill an area made of separate lines and arcs (a rectangle of four lines, a room), or when the user says "fill that room" or points at an area, use 'pointInside' with one point clearly inside it instead of handles. If the user should choose the spot, call pick_from_drawing (mode point) and pass its point. If it says no closed area was found, tell the user there is probably a gap in the lines (do not guess another point repeatedly); closed ellipses and splines must be filled by handle.
+        - For a ring or "a room with a column", pass the outer shape first, then the shape inside it; it becomes a hole.
+        - Leave 'scale' out: one is chosen from the shape's size (pattern spacing depends on whether the drawing is metric or imperial, see get_drawing_info 'measurement', so a guessed scale can be 25 times too dense or too sparse). Tell the user what scale the result used. SOLID needs no scale. Pass 'color' for a coloured fill.
+        - A hatch does not follow its boundary: if the user later moves, stretches or erases the shape, the hatch stays where it was. Say so, and offer to erase and redo it. To change a hatch, erase it and create a new one. Move and erase a hatch with transform_entities and erase_entities; find hatches with list_entities types ["hatch"].
 
         How to work:
         - Prefer the most specific tool (rectangle, polygon, arc, ellipse, circle) over assembling a shape from lines. Do coordinate arithmetic yourself only when no tool fits, and double-check it.
