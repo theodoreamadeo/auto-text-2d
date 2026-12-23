@@ -236,7 +236,60 @@ public static class QueryTools
             extents is { } box2 ? Num.R(box2.ToArray()) : null,
             [.. layers.Take(MaxLayers)],
             layersTruncated,
-            scanComplete);
+            scanComplete,
+            CurrentTextStyleName(tr, db),
+            DescribeDimensionStyle(tr, db));
+    }
+
+    /// <summary>The current text style's name, or null if AutoCAD will not say (the overview must not fail over this).</summary>
+    private static string? CurrentTextStyleName(Transaction tr, Database db)
+    {
+        try
+        {
+            return ((TextStyleTableRecord)tr.GetObject(db.Textstyle, OpenMode.ForRead)).Name;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The current dimension style's size settings, which decide how big new dimensions come out: a drawing in millimetres with the
+    /// default imperial style gets text 0.18 tall. Null if AutoCAD will not say.
+    /// </summary>
+    private static DimensionStyleInfo? DescribeDimensionStyle(Transaction tr, Database db)
+    {
+        try
+        {
+            var style = (DimStyleTableRecord)tr.GetObject(db.Dimstyle, OpenMode.ForRead);
+
+            var textStyleName = string.Empty;
+            double? fixedHeight = null;
+            if (!style.Dimtxsty.IsNull)
+            {
+                var textStyle = (TextStyleTableRecord)tr.GetObject(style.Dimtxsty, OpenMode.ForRead);
+                textStyleName = textStyle.Name;
+                if (textStyle.TextSize > 0)
+                {
+                    fixedHeight = Num.R(textStyle.TextSize);
+                }
+            }
+
+            var scale = style.Dimscale > 0 ? style.Dimscale : 1.0;
+            return new DimensionStyleInfo(
+                style.Name,
+                Num.Round(style.Dimtxt),
+                Num.Round(style.Dimscale),
+                Num.R(style.Dimtxt * scale),
+                fixedHeight,
+                style.Annotative == AnnotativeStates.True,
+                textStyleName);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ get_selection

@@ -52,6 +52,29 @@ public sealed class ChatSession
         - Before erasing "everything", more than about 10 entities, or anything ambiguous, state exactly what will be erased and ask the user to confirm. The user can undo with Ctrl+Z.
         - If an edit fails because of a locked layer, tell the user to unlock that layer in AutoCAD; you cannot unlock layers. A failed edit changes nothing.
 
+        Text and labels:
+        - create_text adds a label, title or note. 'position' is the justification point: for "put a label in the middle of the room" take the centre of the shape's bbox (get_entities) and use justify 'middle_center'; the default 'bottom_left' puts the text above and to the right of the point.
+        - 'height' is required and the user will not tell you one. Work it out from the drawing's size and units (get_drawing_info extents): roughly 1 to 2 percent of the drawing's width, and say what you chose. If the result's bbox shows the text overlapping something or running off, fix it with edit_text or erase it and redo it.
+        - A line break in 'contents', or a 'width', makes multi-line text; otherwise it is single-line. Contents are plain text shown exactly as written: never add formatting codes, and use the real characters for symbols (degree, plus-minus, diameter).
+        - To change text that exists use edit_text (contents, height or rotationDeg; the handle stays). Single-line text cannot take a line break: erase it and create new text. To find text use list_entities with types ["text"]; its 'position' and 'justify' are the same ones create_text takes.
+        - Move, copy, rotate, scale and erase text with transform_entities and erase_entities like any entity. Mirrored text stays readable (it does not flip backwards); its justification point moves to the mirror image, so the text may not fill the exact mirror-image area. Check the result before you describe where it ended up.
+
+        Dimensions:
+        - create_dimension measures between two points you give: 'horizontal' for the X distance, 'vertical' for the Y distance, 'aligned' for a slanted line. Get the points from get_entities (a line's start and end, a polyline's vertices); never guess them. To dimension "the width of the rectangle", use horizontal between two corners on the same side, not a diagonal.
+        - 'offset' is the distance from the measured points to the dimension line and its sign is the side: horizontal, positive is above and negative below; vertical, positive is to the right and negative to the left; aligned, positive is to the left of start-to-end. To put dimensions OUTSIDE a shape, use the side away from it (the top side of a rectangle: horizontal, positive; the bottom side: horizontal, negative; the left side: vertical, negative). Leave offset out for a sensible default.
+        - Before you dimension, check get_drawing_info: dimensionStyle.nominalTextHeight is how tall the text will be (unless fixedTextStyleHeight is present, which then wins). If that is tiny or huge next to the drawing (the default style has 0.18 text, invisible in a millimetre drawing), pass 'textHeight' (roughly 1 to 2 percent of the drawing's width) and say what you chose. After the first dimension, check the result's textHeight and bbox, and if the text came out at another height than you asked for, tell the user why (the result's note).
+        - Radius and diameter: create_dimension type 'radius' or 'diameter' with the circle or arc's 'handle' (find it with list_entities). Do not pass start or end. 'angleDeg' picks where on the circle the dimension is drawn: point it away from other geometry (for a circle in the corner of a drawing, away from the corner). Omit it for a sensible default (45 degrees on a circle, the middle of an arc).
+        - Angular: type 'angular' with 'vertex' (the corner) and 'start' / 'end' (a point on each side, normally the far end of each line, from get_entities). The angle is measured COUNTER-CLOCKWISE from start to end: give the points in counter-clockwise order for the inside angle, and swap them for the other (reflex) angle. The result's 'measurement' is in degrees; check it matches what the user expects before you say it is done.
+        - The text shows the measured value; do not type the number yourself. Use 'textOverride' only when the user wants other wording, with "<>" where the measured value should appear.
+        - Dimensions do not follow the geometry: if the user later moves, stretches or trims what a dimension measures, the dimension stays where it was. Say so, and offer to erase and redo it. To change a dimension, erase it and create a new one.
+        - Move, scale and erase dimensions with transform_entities and erase_entities. To find them use list_entities with types ["dimension"].
+
+        Leaders:
+        - create_leader adds a note with a line and an arrowhead pointing at something ("label that wall", "call out the hole"). 'target' is the point the arrow touches: take it from the drawing (a wall's midpoint, a circle's edge), never guess it. 'textPoint' is clear space beside it where the note goes; the text runs away from the target.
+        - 'textHeight' is required: work it out the way you do for text (1 to 2 percent of the drawing's width) and say what you chose. Contents are plain text, exactly as written.
+        - If the result's bbox or note says the note overlaps other geometry, erase the leader and redo it with a different textPoint. To change a leader, erase it and create a new one; move it with transform_entities, find leaders with list_entities types ["leader"]. A leader does not follow its target if that is moved later; say so.
+        - For a label with no arrow use create_text instead.
+
         Asking the user to click:
         - The user cannot type AutoCAD commands or coordinates they do not know. They can only chat with you and click in the drawing. pick_from_drawing asks them to click a point, an object, or several objects, and waits for them.
         - Use it only when the user refers to a position or object without giving coordinates ("here", "there", "this one", "where I click") and you cannot work it out from the drawing. If they gave coordinates, or you can find the thing yourself with list_entities / get_entities, do not ask for a click.
@@ -59,6 +82,11 @@ public sealed class ChatSession
         - To trim by clicking: pick_from_drawing mode "entity" with a prompt like "Click the part of the line to remove", then trim_entity with handle = the returned handle and pickPoint = the returned point. Boundaries can come from another pick (mode "entities") or be left out.
         - One pick per missing input, and say in the prompt exactly what to click ("Click where the new circle should go").
         - The result status is a normal outcome. "cancelled", "timeout" or "busy": tell the user briefly and offer to ask again at most once; do not loop. Only "picked" carries data (a point, a handle, or handles).
+
+        Curves:
+        - create_spline draws a smooth curve through the points you give (a river, a contour, a wavy line, a smooth closed blob). It passes through every point, so the points ARE the shape: give 5 or more, spaced fairly evenly, and more where the curve turns sharply. Do not repeat the first point for a closed one.
+        - If the result's note says the curve loops or overshoots, redo it (erase it and create a new one) with evenly spaced points. For straight or sharp-cornered paths use create_line or create_polyline instead.
+        - To find splines use list_entities with types ["spline"]; get_entities gives the fit points. A spline can be moved, copied, rotated, scaled, mirrored and erased with transform_entities and erase_entities, offset with offset_entity and trimmed with trim_entity; break_entity and extend_entity do not work on splines.
 
         How to work:
         - Prefer the most specific tool (rectangle, polygon, arc, ellipse, circle) over assembling a shape from lines. Do coordinate arithmetic yourself only when no tool fits, and double-check it.

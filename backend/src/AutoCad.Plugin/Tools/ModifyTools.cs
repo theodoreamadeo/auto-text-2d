@@ -123,17 +123,21 @@ public static partial class ModifyTools
                 var normal = new Vector3d(-(end.Y - start.Y), end.X - start.X, 0).GetNormal();
                 var matrix = Matrix3d.Mirroring(new Plane(new Point3d(start.X, start.Y, 0), normal));
 
+                // Like AutoCAD's MIRROR command, keep text readable unless the drawing's MIRRTEXT is on. Entity.TransformBy
+                // alone always flips text, in BOTH branches below.
+                var readableText = db.Mirrtext ? null : new ReadableTextMirror(db, start, end);
+
                 if (request.KeepOriginal)
                 {
                     var modelSpace = OpenModelSpaceForWrite(tr, db);
                     foreach (var entity in entities)
                     {
-                        created.Add(AddTransformedCopy(tool, tr, modelSpace, entity, matrix));
+                        created.Add(AddTransformedCopy(tool, tr, modelSpace, entity, matrix, readableText));
                     }
                 }
                 else
                 {
-                    TransformInPlace(tool, entities, matrix, affected);
+                    TransformInPlace(tool, entities, matrix, affected, readableText);
                 }
 
                 break;
@@ -158,30 +162,46 @@ public static partial class ModifyTools
             changed.Count > MaxDescribed);
     }
 
-    private static void TransformInPlace(string tool, List<Entity> entities, Matrix3d matrix, List<string> affected)
+    private static void TransformInPlace(
+        string tool, List<Entity> entities, Matrix3d matrix, List<string> affected, ReadableTextMirror? readableText = null)
     {
         foreach (var entity in entities)
         {
             var handle = HandleOf(entity);
-            Edit(tool, handle, () => entity.TransformBy(matrix));
+            var snapshot = readableText?.Capture(entity);
+            Edit(tool, handle, () =>
+            {
+                entity.TransformBy(matrix);
+                readableText?.Apply(entity, snapshot);
+            });
             affected.Add(handle);
         }
     }
 
     private static Entity AddTransformedCopy(
-        string tool, Transaction tr, BlockTableRecord modelSpace, Entity source, Matrix3d matrix)
+        string tool, Transaction tr, BlockTableRecord modelSpace, Entity source, Matrix3d matrix,
+        ReadableTextMirror? readableText = null)
     {
         var sourceHandle = HandleOf(source);
         Entity? copy = null;
+        var handedToTransaction = false;
         try
         {
+            var snapshot = readableText?.Capture(source);
             copy = source.GetTransformedCopy(matrix);
             EntityWriter.AddToModelSpace(tr, modelSpace, copy);
+            handedToTransaction = true;
+            readableText?.Apply(copy, snapshot);
             return copy;
         }
         catch (Autodesk.AutoCAD.Runtime.Exception ex)
         {
-            copy?.Dispose();
+            // Once the transaction owns the copy it disposes it (and the failed call is never committed); before that it is ours.
+            if (!handedToTransaction)
+            {
+                copy?.Dispose();
+            }
+
             throw Named(tool, sourceHandle, ex);
         }
     }

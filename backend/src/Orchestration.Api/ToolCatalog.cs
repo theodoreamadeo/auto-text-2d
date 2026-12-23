@@ -19,11 +19,16 @@ public static class ToolCatalog
         EllipseTool(),
         RectangleTool(),
         PolygonTool(),
+        SplineTool(),
+        TextTool(),
+        DimensionTool(),
+        LeaderTool(),
         ListEntitiesTool(),
         GetEntitiesTool(),
         GetDrawingInfoTool(),
         EraseEntitiesTool(),
         TransformEntitiesTool(),
+        EditTextTool(),
         OffsetEntityTool(),
         TrimEntityTool(),
         ExtendEntityTool(),
@@ -187,6 +192,147 @@ public static class ToolCatalog
         },
         "center", "sides", "radius");
 
+    private static ToolUnion SplineTool() => Define(
+        "create_spline",
+        "Draw a smooth curve (a spline) that passes exactly through the points you give, in order: rivers, contours, wavy or organic lines, a smooth blob when closed. " +
+        "Use at least 3 points, up to 500; give enough of them (5 or more for a gentle S-curve) and space them fairly evenly, because a curve through " +
+        "very unevenly spaced points can loop or overshoot (the result's note says when it does; then redo it with better points). " +
+        "Set closed=true for a smooth closed loop that joins the last point back to the first; do NOT repeat the first point at the end. " +
+        "For a straight line use create_line and for a polyline with sharp corners use create_polyline. " +
+        "A spline can be moved, copied, rotated, scaled, mirrored and erased with transform_entities and erase_entities, offset with offset_entity and trimmed with trim_entity (break_entity and extend_entity do not work on splines).",
+        new()
+        {
+            ["points"] = Json(new
+            {
+                type = "array",
+                minItems = 3,
+                maxItems = 500,
+                items = new
+                {
+                    type = "array",
+                    items = new { type = "number" },
+                    minItems = 2,
+                    maxItems = 2,
+                },
+                description = "The points the curve passes through, in order, as [[x, y], [x, y], ...] in drawing units. At least 3.",
+            }),
+            ["closed"] = Json(new
+            {
+                type = "boolean",
+                description = "If true, the curve is closed: it continues smoothly from the last point back to the first. Default false.",
+            }),
+        },
+        "points");
+
+    private static ToolUnion TextTool() => Define(
+        "create_text",
+        "Add text (a label, title or note) to the drawing. It is single-line text unless the contents contain a line break or a " +
+        "'width' is given, which make multi-line text that wraps. " +
+        "'position' is the justification point: with the default 'bottom_left' the text sits above and to the right of it, with " +
+        "'middle_center' it is centred on it (use that to label the middle of a shape). " +
+        "'height' is the letter height in drawing units and is required: choose it from the drawing's size and units (get_drawing_info) " +
+        "so that it is readable, roughly 1 to 2 percent of the drawing's width, and tell the user what you chose. " +
+        "Contents are plain text and appear exactly as written, so do not add formatting codes. " +
+        "To change text that already exists use edit_text; to move, rotate or scale it use transform_entities.",
+        new()
+        {
+            ["contents"] = Json(new
+            {
+                type = "string",
+                description = "The text to show, exactly as it should read. A line break starts a new line.",
+            }),
+            ["position"] = Point("Justification point [x, y] or [x, y, z] in drawing units.", allow3d: true),
+            ["height"] = Number("Letter height in drawing units. Must be greater than 0."),
+            ["rotationDeg"] = Number("Optional. Counter-clockwise rotation about the position, in degrees. Default 0."),
+            ["justify"] = Json(new
+            {
+                type = "string",
+                @enum = TextJustifyNames.All,
+                description = "Optional. Which point of the text sits on 'position'. Default bottom_left.",
+            }),
+            ["width"] = Number("Optional. Wrap width in drawing units: longer lines wrap. Giving it makes the text multi-line. Omit for no wrapping."),
+            ["style"] = Json(new
+            {
+                type = "string",
+                description = "Optional. Name of an existing text style, for example \"Standard\". Omit for the drawing's current style. An unknown name is refused with the list of styles.",
+            }),
+        },
+        "contents", "position", "height");
+
+    private static ToolUnion DimensionTool() => Define(
+        "create_dimension",
+        "Add a dimension. 'type' chooses what it measures. " +
+        "LINEAR: 'horizontal' (the X distance), 'vertical' (the Y distance) or 'aligned' (the straight distance, for slanted lines) between " +
+        "'start' and 'end' (for a wall or a line, its end points). 'offset' is how far the dimension line sits from the measured points, and its sign picks the side: " +
+        "horizontal, positive is ABOVE the higher point and negative BELOW the lower point; " +
+        "vertical, positive is to the RIGHT of the right-most point and negative to the LEFT of the left-most; " +
+        "aligned, positive is to the LEFT when looking from start to end and negative to the right. " +
+        "Omit offset for 10 percent of the measured length, positive. The result gives the offset used and the dimension line's position. " +
+        "ROUND: 'radius' or 'diameter' of a circle or arc, given by its 'handle' (look it up with list_entities); the text is the value with the R or diameter-sign prefix the style gives it. " +
+        "'angleDeg' is the direction from the centre in which the dimension is drawn, counter-clockwise from +X degrees (default 45 on a circle, the middle of an arc; on an arc it must lie within the arc), " +
+        "so choose it to point towards empty space; 'leaderLength' is the leader that carries the text (default half the radius). " +
+        "ANGULAR: the angle at 'vertex' between the side that passes through 'start' and the side that passes through 'end', measured COUNTER-CLOCKWISE from start to end, " +
+        "so for an interior angle give the two points in counter-clockwise order (swap them to dimension the other, reflex, angle). " +
+        "For two lines meeting at a corner, vertex is the corner and start and end are the far end points of the lines. 'arcRadius' is the distance from the vertex to the dimension arc (default half the shorter side); the measurement is reported in degrees. " +
+        "The text shows the measured value; 'textOverride' replaces it, and \"<>\" stands for the measured value inside other text (for example \"<> TYP\"). " +
+        "The size of the text, arrows and gaps comes from the drawing's current dimension style (see get_drawing_info); " +
+        "pass 'textHeight' to make this one dimension's text that tall, with the arrows and gaps scaled to match. " +
+        "The result reports the text height actually drawn. " +
+        "The dimension does not follow the geometry afterwards: if the measured object is moved or changed, the dimension stays behind. " +
+        "To move or delete a dimension use transform_entities or erase_entities.",
+        new()
+        {
+            ["type"] = Json(new
+            {
+                type = "string",
+                @enum = DimensionTypes.All,
+                description = "horizontal, vertical, aligned, radius, diameter or angular.",
+            }),
+            ["start"] = Point("Linear types: first measured point [x, y]. Angular: a point on the first side of the angle [x, y]. Not for radius or diameter.", allow3d: false),
+            ["end"] = Point("Linear types: second measured point [x, y]. Angular: a point on the second side of the angle [x, y]. Not for radius or diameter.", allow3d: false),
+            ["offset"] = Number("Linear types only. Signed distance from the measured points to the dimension line; the sign chooses the side (see the tool description). Omit for 10 percent of the length."),
+            ["handle"] = Json(new
+            {
+                type = "string",
+                description = "Radius and diameter only. Handle of the circle or arc to dimension.",
+            }),
+            ["angleDeg"] = Number("Radius and diameter only. Direction from the centre in which the dimension is drawn, in degrees counter-clockwise from +X. Omit for 45 on a circle, the middle of an arc."),
+            ["leaderLength"] = Number("Radius and diameter only. Length of the leader that carries the text, in drawing units. Must be greater than 0. Omit for half the radius."),
+            ["vertex"] = Point("Angular only. The corner of the angle [x, y].", allow3d: false),
+            ["arcRadius"] = Number("Angular only. Distance from the vertex to the dimension arc. Must be greater than 0. Omit for half the shorter side."),
+            ["textOverride"] = Json(new
+            {
+                type = "string",
+                description = "Optional. Text to show instead of the measured value. \"<>\" stands for the measured value. Omit to show the value alone.",
+            }),
+            ["textHeight"] = Number("Optional. Letter height for this dimension in drawing units; arrows and gaps scale with it. Omit to use the dimension style as it is."),
+        },
+        "type");
+
+    private static ToolUnion LeaderTool() => Define(
+        "create_leader",
+        "Add a leader: a note with a line and an arrowhead that points at something (\"label that wall\", \"call out this hole\"). " +
+        "'target' is where the arrowhead points, so it must be on or at the thing being called out (get it from the drawing, do not guess). " +
+        "'textPoint' is where the note goes, in clear space nearby, not on top of other geometry: the line runs straight from the target to it, " +
+        "and the text starts there and runs away from the target (to the right when textPoint is right of the target, otherwise to the left). " +
+        "'textHeight' is the letter height in drawing units and is required: choose it from the drawing's size and units (get_drawing_info), " +
+        "roughly 1 to 2 percent of the drawing's width, and tell the user what you chose; the arrowhead is the same size. " +
+        "Contents are plain text and appear exactly as written; a line break starts a new line. " +
+        "A leader does not follow the geometry afterwards. To change one, erase it and create a new one; to move it use transform_entities. " +
+        "For a plain label with no arrow use create_text.",
+        new()
+        {
+            ["contents"] = Json(new
+            {
+                type = "string",
+                description = "The note to show, exactly as it should read. A line break starts a new line.",
+            }),
+            ["target"] = Point("Where the arrowhead points [x, y] in drawing units.", allow3d: false),
+            ["textPoint"] = Point("Where the note goes [x, y] in drawing units, in clear space beside the target.", allow3d: false),
+            ["textHeight"] = Number("Letter height in drawing units (the arrowhead is the same size). Must be greater than 0."),
+        },
+        "contents", "target", "textPoint", "textHeight");
+
     // ------------------------------------------------------------------ query tools (read-only)
 
     private static ToolUnion ListEntitiesTool() => DefinePlain(
@@ -264,6 +410,9 @@ public static class ToolCatalog
         "Get an overview of the current drawing: file name, units (millimeters, inches, ... or 'unitless'), the current layer, " +
         "all layers (color, on/off, frozen, locked, entity count), entity counts by type, and the overall extents " +
         "[minX, minY, maxX, maxY] of everything drawn (null when the drawing is empty). " +
+        "It also gives the current text style and the current dimension style: dimensionStyle.nominalTextHeight is how tall the text of a " +
+        "new dimension will come out (compare it with the drawing's size before you dimension), and fixedTextStyleHeight or annotative " +
+        "say when that number may not be honoured. " +
         "Call this to learn the drawing's units before interpreting sizes like 'mm' or 'inches', or to answer 'what's in the drawing?'.",
         new());
 
@@ -334,6 +483,21 @@ public static class ToolCatalog
             }),
         },
         "handles", "op");
+
+    private static ToolUnion EditTextTool() => DefinePlain(
+        "edit_text",
+        "Change existing text in place: its contents, its letter height and/or its rotation. The handle stays the same. " +
+        "New contents REPLACE all the old text and its formatting. Single-line text cannot take a line break: erase it and create new " +
+        "text with create_text instead. Find the handle with list_entities (types [\"text\"]). " +
+        "Rotation is the final absolute angle, not a change. To move, copy, scale or mirror text use transform_entities; to remove it use erase_entities.",
+        new()
+        {
+            ["handle"] = Json(new { type = "string", description = "Handle of the text to change, e.g. \"2DE\"." }),
+            ["contents"] = Json(new { type = "string", description = "Optional. The new text, replacing the old. Plain text, shown exactly as written." }),
+            ["height"] = Number("Optional. New letter height in drawing units. Must be greater than 0."),
+            ["rotationDeg"] = Number("Optional. New absolute rotation in degrees counter-clockwise from +X (0 = horizontal reading left to right)."),
+        },
+        "handle");
 
     private static ToolUnion OffsetEntityTool() => DefinePlain(
         "offset_entity",

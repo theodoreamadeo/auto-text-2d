@@ -22,7 +22,13 @@ public static class EntityWriter
     /// <param name="create">Factory for a new, not-yet-database-resident entity. Ownership passes to this method.</param>
     /// <param name="layer">Optional layer name. A layer that does not exist yet is created. Null/blank keeps the current layer.</param>
     /// <param name="colorIndex">Optional AutoCAD color index (1-255). Null leaves the entity ByLayer.</param>
-    public static AppendedEntity Append(Func<Entity> create, string? layer, int? colorIndex)
+    /// <param name="afterAppend">
+    /// Optional. Runs once the entity is in the database, still inside the same transaction and before it commits, so it can
+    /// finish work that needs a resident entity (single-line text needs <c>AdjustAlignment</c>) and read what it needs for a result.
+    /// If it throws, the transaction is not committed and nothing is added.
+    /// </param>
+    public static AppendedEntity Append(
+        Func<Entity> create, string? layer, int? colorIndex, Action<Entity, Database>? afterAppend = null)
     {
         var layerName = NormalizeLayerName(layer);
         ValidateColor(colorIndex);
@@ -56,6 +62,8 @@ public static class EntityWriter
             modelSpace.AppendEntity(entity);
             tr.AddNewlyCreatedDBObject(entity, true);
             addedToDatabase = true;
+
+            afterAppend?.Invoke(entity, db);
 
             // Read everything we need before Commit; the entity is closed afterwards.
             var result = new AppendedEntity(entity.ObjectId.Handle.ToString(), entity.Layer);

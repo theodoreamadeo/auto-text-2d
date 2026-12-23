@@ -70,6 +70,19 @@ public static class EntityDescriber
             }
         }
 
+        // Like Put, but the value is read here, so an exception from AutoCAD drops only this one key.
+        void PutSafe(string key, Func<object?> read)
+        {
+            try
+            {
+                Put(key, read());
+            }
+            catch
+            {
+                // Leave the key out.
+            }
+        }
+
         switch (entity)
         {
             case Line line:
@@ -148,11 +161,159 @@ public static class EntityDescriber
                 break;
 
             case DBText text:
-                Put("contents", Truncate(text.TextString));
+                // Every read is guarded on its own: one property AutoCAD refuses must not cost us the others.
+                PutSafe("contents", () => Truncate(text.TextString));
+                Put("multiline", false);
+                // The justification point, which is what create_text's 'position' means, not the insertion point AutoCAD recomputes from it.
+                PutSafe("position", () => Pt(text.IsDefaultAlignment ? text.Position : text.AlignmentPoint));
+                PutSafe("height", () => Num.R(text.Height));
+                PutSafe("rotationDeg", () => Num.R(AngleDeg(text.Rotation)));
+                PutSafe("justify", () => TextJustifyNames.FromAutoCadName(text.Justify.ToString()));
+                if (detailed)
+                {
+                    PutSafe("style", () => text.TextStyleName);
+                    PutSafe("widthFactor", () => Math.Abs(text.WidthFactor - 1) > 1e-9 ? Num.R(text.WidthFactor) : null);
+                    PutSafe("mirrored", () => text.IsMirroredInX || text.IsMirroredInY ? (object?)true : null);
+                }
+
                 break;
 
             case MText mtext:
-                Put("contents", Truncate(mtext.Text));
+                PutSafe("contents", () => Truncate(mtext.Text));
+                Put("multiline", true);
+                PutSafe("position", () => Pt(mtext.Location));
+                PutSafe("height", () => Num.R(mtext.TextHeight));
+                PutSafe("rotationDeg", () => Num.R(AngleDeg(Math.Atan2(mtext.Direction.Y, mtext.Direction.X))));
+                PutSafe("justify", () => TextJustifyNames.FromAutoCadName(mtext.Attachment.ToString()));
+                PutSafe("width", () => mtext.Width > 0 ? Num.R(mtext.Width) : null);
+                if (detailed)
+                {
+                    PutSafe("style", () => mtext.TextStyleName);
+                }
+
+                break;
+
+            case Dimension dim:
+                PutSafe("dimensionType", () => DimensionTypeName(dim));
+                // An angular dimension is measured in radians; Claude and the user speak degrees.
+                PutSafe("measurement", () => Num.R(dim is Point3AngularDimension or LineAngularDimension2 ? dim.Measurement * 180.0 / Math.PI : dim.Measurement));
+                PutSafe("text", () => DimensionTools.FormatShown(dim));
+                // Stored MText-escaped; shown as it was typed, so Claude never escapes an override a second time when it reuses one.
+                PutSafe("textOverride", () => string.IsNullOrEmpty(dim.DimensionText) ? null : Truncate(TextEscape.FromMText(dim.DimensionText)));
+                PutSafe("textPosition", () => Pt(dim.TextPosition));
+                PutSafe("style", () => dim.DimensionStyleName);
+                switch (dim)
+                {
+                    case RotatedDimension rotated:
+                        PutSafe("start", () => Pt(rotated.XLine1Point));
+                        PutSafe("end", () => Pt(rotated.XLine2Point));
+                        PutSafe("dimLinePoint", () => Pt(rotated.DimLinePoint));
+                        break;
+
+                    case AlignedDimension aligned:
+                        PutSafe("start", () => Pt(aligned.XLine1Point));
+                        PutSafe("end", () => Pt(aligned.XLine2Point));
+                        PutSafe("dimLinePoint", () => Pt(aligned.DimLinePoint));
+                        break;
+
+                    case RadialDimension radial:
+                        PutSafe("center", () => Pt(radial.Center));
+                        PutSafe("chordPoint", () => Pt(radial.ChordPoint));
+                        PutSafe("leaderLength", () => Num.R(radial.LeaderLength));
+                        break;
+
+                    case DiametricDimension diametric:
+                        PutSafe("chordPoint", () => Pt(diametric.ChordPoint));
+                        PutSafe("farChordPoint", () => Pt(diametric.FarChordPoint));
+                        PutSafe("leaderLength", () => Num.R(diametric.LeaderLength));
+                        break;
+
+                    case Point3AngularDimension angular:
+                        PutSafe("vertex", () => Pt(angular.CenterPoint));
+                        PutSafe("start", () => Pt(angular.XLine1Point));
+                        PutSafe("end", () => Pt(angular.XLine2Point));
+                        PutSafe("arcPoint", () => Pt(angular.ArcPoint));
+                        break;
+
+                    case LineAngularDimension2 lines:
+                        PutSafe("line1Start", () => Pt(lines.XLine1Start));
+                        PutSafe("line1End", () => Pt(lines.XLine1End));
+                        PutSafe("line2Start", () => Pt(lines.XLine2Start));
+                        PutSafe("line2End", () => Pt(lines.XLine2End));
+                        PutSafe("arcPoint", () => Pt(lines.ArcPoint));
+                        break;
+                }
+
+                if (detailed)
+                {
+                    PutSafe("textHeight", () => DimensionTools.DrawnTextHeight(dim));
+                }
+
+                break;
+
+            case Spline spline:
+                // Every read is guarded on its own; a spline built from control points has no fit points, and that only drops those keys.
+                PutSafe("closed", () => spline.Closed);
+                PutSafe("degree", () => spline.Degree);
+                PutSafe("fitPointCount", () => spline.HasFitData ? spline.NumFitPoints : null);
+                PutSafe("length", () => CurveLength(spline));
+                PutSafe("start", () => Pt(spline.StartPoint));
+                PutSafe("end", () => Pt(spline.EndPoint));
+                if (detailed)
+                {
+                    PutSafe("fitPoints", () =>
+                    {
+                        if (!spline.HasFitData)
+                        {
+                            return null;
+                        }
+
+                        var points = new List<double[]>();
+                        for (var i = 0; i < Math.Min(spline.NumFitPoints, MaxVertices); i++)
+                        {
+                            if (Pt(spline.GetFitPointAt(i)) is not { } point)
+                            {
+                                return null;
+                            }
+
+                            points.Add(point);
+                        }
+
+                        return points.ToArray();
+                    });
+                }
+
+                break;
+
+            case MLeader leader:
+                // The note, where it sits, and the point the arrowhead touches. Every read is guarded on its own.
+                PutSafe("contents", () =>
+                {
+                    if (leader.ContentType != ContentType.MTextContent)
+                    {
+                        return null;
+                    }
+
+                    using var content = leader.MText;
+                    return Truncate(content.Text);
+                });
+                PutSafe("position", () => Pt(leader.TextLocation));
+                PutSafe("arrowPoint", () => Pt(leader.GetFirstVertex(0)));
+                PutSafe("textHeight", () =>
+                {
+                    if (leader.ContentType != ContentType.MTextContent)
+                    {
+                        return null;
+                    }
+
+                    using var content = leader.MText;
+                    return Num.R(content.TextHeight * leader.Scale);
+                });
+                if (detailed)
+                {
+                    PutSafe("leaderCount", () => leader.LeaderCount);
+                }
+
                 break;
 
             case BlockReference block:
@@ -171,6 +332,43 @@ public static class EntityDescriber
         }
 
         return p;
+    }
+
+    /// <summary>What kind of dimension this is, in the words create_dimension uses where it has them.</summary>
+    private static string DimensionTypeName(Dimension dim)
+    {
+        switch (dim)
+        {
+            case RotatedDimension rotated:
+            {
+                // Direction of the dimension line, folded into [0, pi): 0 is horizontal, pi/2 vertical, anything else a rotated dimension.
+                var angle = ((rotated.Rotation % Math.PI) + Math.PI) % Math.PI;
+                const double tolerance = 1e-6;
+                if (angle < tolerance || Math.PI - angle < tolerance)
+                {
+                    return DimensionTypes.Horizontal;
+                }
+
+                return Math.Abs(angle - Math.PI / 2) < tolerance ? DimensionTypes.Vertical : "rotated";
+            }
+
+            case AlignedDimension:
+                return DimensionTypes.Aligned;
+            case RadialDimension:
+                return "radius";
+            case DiametricDimension:
+                return "diameter";
+            case Point3AngularDimension or LineAngularDimension2:
+                return "angular";
+            case ArcDimension:
+                return "arc_length";
+            case OrdinateDimension:
+                return "ordinate";
+            case RadialDimensionLarge:
+                return "jogged_radius";
+            default:
+                return "other";
+        }
     }
 
     private static void DescribePolyline(Polyline polyline, bool detailed, Action<string, object?> put)
